@@ -15,7 +15,8 @@ export async function afterPayment(db: SupabaseClient, paymentId: string) {
   const { data: done } = await db.from('audit_log').select('id').eq('action', 'email.payment').eq('entity_id', p.id).maybeSingle();
 
   if (p.purpose === 'booking') {
-    const { data: b } = await db.from('bookings').select('*').eq('id', p.ref_id).single();
+    const { data: b } = await db.from('bookings').select('*').eq('id', p.ref_id).maybeSingle();
+    if (!b) return result;
     result.booking = { code: b.code, status: b.status, starts_at: b.starts_at, service: b.service_title, payment_status: b.payment_status };
     if (b.payment_status === 'refund_pending') {
       // The slot was lost while paying: refund automatically and tell the customer.
@@ -37,17 +38,21 @@ export async function afterPayment(db: SupabaseClient, paymentId: string) {
       if (adminEmail()) await sendEmail(adminEmail(), `New booking ${b.code}`, rows([['Service', b.service_title], ['When', when], ['Client', `${b.customer_name} <${b.customer_email}> ${b.customer_phone ?? ''}`], ['Mode', b.mode], ['Requirement', b.requirement], ['Status', b.status]]));
     }
   } else if (p.purpose === 'order') {
-    const { data: o } = await db.from('orders').select('*').eq('id', p.ref_id).single();
+    const { data: o } = await db.from('orders').select('*').eq('id', p.ref_id).maybeSingle();
+    if (!o) return result;
     result.order = { code: o.code, status: o.status };
     if (!done) {
-      const { data: u } = await db.from('profiles').select('email, full_name').eq('id', p.user_id).single();
+      const { data: u } = await db.from('profiles').select('email, full_name').eq('id', p.user_id).maybeSingle();
+      if (u?.email) {
       const list = (o.items as { title: string; price_paise: number }[]).map((i) => [i.title, rupees(i.price_paise)] as [string, string]);
       await sendEmail(u.email, `Order ${o.code} received`, `<p>Dear ${u.full_name ?? ''},</p><p>Thank you for acquiring work from CRDC. Your payment is confirmed; we will contact you about packing and shipping.</p>` +
         rows([['Order', o.code], ...list, ['Shipping', rupees(o.shipping_paise)], ['Total', rupees(o.total_paise)], ['Invoice', inv?.number]]) + button(siteUrl('customer/orders.html'), 'Track order'));
       if (adminEmail()) await sendEmail(adminEmail(), `New artwork order ${o.code}`, rows([['Buyer', u.email], ...list, ['Total', rupees(o.total_paise)]]));
+      }
     }
   } else if (p.purpose === 'quote') {
-    const { data: q } = await db.from('quotes').select('number, status, request_id, requests(name, email, code)').eq('id', p.ref_id).single();
+    const { data: q } = await db.from('quotes').select('number, status, request_id, requests(name, email, code)').eq('id', p.ref_id).maybeSingle();
+    if (!q) return result;
     result.quote = { number: q.number, status: q.status };
     // deno-lint-ignore no-explicit-any
     const r: any = q.requests;
@@ -56,7 +61,8 @@ export async function afterPayment(db: SupabaseClient, paymentId: string) {
       if (adminEmail()) await sendEmail(adminEmail(), `Quotation payment ${q.number}`, rows([['Client', r.email], ['Part', p.part], ['Amount', rupees(p.amount_paise)]]));
     }
   } else if (p.purpose === 'course') {
-    const { data: reg } = await db.from('course_registrations').select('code, name, email, status, courses(title, schedule, starts_on)').eq('id', p.ref_id).single();
+    const { data: reg } = await db.from('course_registrations').select('code, name, email, status, courses(title, schedule, starts_on)').eq('id', p.ref_id).maybeSingle();
+    if (!reg) return result;
     result.registration = { code: reg.code, status: reg.status };
     // deno-lint-ignore no-explicit-any
     const c: any = reg.courses;

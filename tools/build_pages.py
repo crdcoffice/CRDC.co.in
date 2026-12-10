@@ -189,6 +189,26 @@ def main():
 </html>
 """
         write(ROOT / "admin" / file, head(title, "CRDC administration", "../", ("pages.css", "admin.css"), "noindex, nofollow") + body)
+    # Not-found page. Served for any missing address, so links use the site root.
+    write(ROOT / "404.html", head("Page not found", "This page could not be found.", "/", ("pages.css",), "noindex") + """
+<body data-page="notfound" data-root="/">
+  <div id="site-header"></div>
+  <main id="main">
+  <header class="page-hero">
+    <div class="wrap">
+      <p class="eyebrow">Error 404</p>
+      <h1>This page is not in the archive.</h1>
+      <p class="lede">It may have moved, or the address may be mistyped.</p>
+      <p class="flex mt-2"><a class="btn" href="/">Home</a> <a class="btn ghost" href="/research.html">Research</a> <a class="btn ghost" href="/contact.html">Contact</a></p>
+    </div>
+  </header>
+    <div data-page-error class="wrap"></div>
+  </main>
+  <div id="site-footer"></div>
+</body>
+</html>
+""")
+
     # Search engines: list public pages, keep account and admin areas out.
     detail = {p[0] for p in PUBLIC if p[4] is None}
     urls = ["/"] + [f"/{p[0]}" for p in PUBLIC if p[0] not in detail and p[0] not in ("cart.html", "checkout.html", "booking.html")]

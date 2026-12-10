@@ -100,11 +100,11 @@ dialog.side-panel form { display: grid; grid-template-rows: auto 1fr auto; heigh
 .sticky-save { position: sticky; bottom: 0; background: var(--marble); padding: 1rem 0; border-top: 1px solid var(--line); }
 
 @media (max-width: 900px) {
-  .admin { grid-template-columns: minmax(0, 1fr); }
+  .admin { grid-template-columns: minmax(0, 1fr); align-content: start; }
   .admin-side { position: static; height: auto; padding: 1rem; gap: 1rem; }
   .admin-side nav { grid-auto-flow: column; overflow-x: auto; }
   .admin-side nav a { white-space: nowrap; }
-  .admin-me { display: none; }
+  .admin-me { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1rem; margin-top: 0; }
   .settings-layout { grid-template-columns: minmax(0, 1fr); }
   .settings-nav { position: static; grid-auto-flow: column; overflow-x: auto; }
   .admin-cols { grid-template-columns: minmax(0, 1fr); }

@@ -247,8 +247,11 @@ function draw() {
   box.innerHTML = [stepService, stepMode, stepDate, stepDetails, stepReview][state.step]();
   if (state.step === 2 && isConfigured()) drawCalendar();
   if (state.step === 3) { const fi = $('input[type=file]', box); if (fi) getFiles = fileDrop(fi); }
-  $('[data-step]').scrollIntoView({ block: 'nearest' });
+  // Keep the step in view when moving between steps, but not on first load.
+  if (drawn) $('[data-step]').scrollIntoView({ block: 'nearest' });
+  drawn = true;
 }
+let drawn = false;
 
 export async function render() {
   [categories, services, cfg] = await Promise.all([listServiceCategories(), listServices(), bookingSettings()]);

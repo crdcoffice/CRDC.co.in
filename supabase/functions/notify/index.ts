@@ -65,9 +65,9 @@ Deno.serve(handle(async (req) => {
   if (type === 'order_update') {
     await requirePerm(req, 'shop');
     const { data: o } = await db.from('orders').select('*').eq('id', id).single();
-    const { data: u } = await db.from('profiles').select('email').eq('id', o.user_id).single();
+    const { data: u } = await db.from('profiles').select('email').eq('id', o.user_id).maybeSingle();
     const t = o.tracking ?? {};
-    await sendEmail(u.email, `Order ${o.code} — ${o.status}`, rows([['Order', o.code], ['Status', o.status], ['Carrier', t.carrier], ['Tracking number', t.number], ['Tracking link', t.url]]) + button(siteUrl('customer/orders.html'), 'Track order'));
+    if (u?.email) await sendEmail(u.email, `Order ${o.code} — ${o.status}`, rows([['Order', o.code], ['Status', o.status], ['Carrier', t.carrier], ['Tracking number', t.number], ['Tracking link', t.url]]) + button(siteUrl('customer/orders.html'), 'Track order'));
     await db.from('notifications').insert({ user_id: o.user_id, title: 'Order update', body: `${o.code}: ${o.status}`, link: 'customer/orders.html' });
     return json(req, { ok: true });
   }

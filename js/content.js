@@ -23,6 +23,7 @@ export const SETTINGS = {
     phone: '',
     address: 'West Bengal, India',
     hours: 'Consultations by appointment',
+    gstin: '',                              // Shown on invoices when set
     socials: [{ label: 'Instagram', url: '' }, { label: 'LinkedIn', url: '' }],
     founded_note: 'An artist-founded institution, continuing the dream of the late Subhas Saha.',
   },

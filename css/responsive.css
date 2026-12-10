@@ -53,6 +53,7 @@
   .opening-caption { display: none; }
   .opening-meta span:first-child { display: none; }
   .btn { white-space: normal; }
+  .book-cta { display: none; }
 }
 
 @media print {
