@@ -183,3 +183,21 @@ section[id] { scroll-margin-top: calc(var(--header-h) + 4rem); }
   .svc-meta { grid-template-columns: 1fr 1fr; }
   .post-nav { grid-template-columns: 1fr; }
 }
+
+/* Stat tiles — shared by customer portal and admin dashboard */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1rem; }
+.stat { border: 1px solid var(--line); padding: 1.2rem 1.3rem; text-decoration: none; display: block; background: rgba(255, 255, 255, .35); }
+.stat span { font: 500 .66rem/1.2 var(--f-sans); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+.stat strong { display: block; font: 400 2.4rem/1.1 var(--f-matra); color: var(--accent); margin-top: .5rem; }
+a.stat:hover { border-color: var(--fg); }
+
+/* Interviews */
+.interview { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 2rem; padding: 2.5rem 0; border-top: 1px solid var(--line); }
+.interview:first-child { border-top: 0; padding-top: 0; }
+.interview > img { width: 100%; aspect-ratio: 4 / 5; object-fit: cover; }
+.interview h2 { margin: .2rem 0 .6rem; }
+.embed { position: relative; aspect-ratio: 16 / 9; width: 100%; margin: 1.2rem 0; background: #000; }
+.embed iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.transcript { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .8rem; }
+.transcript summary { cursor: pointer; font: 500 .72rem/1.4 var(--f-sans); letter-spacing: .16em; text-transform: uppercase; }
+@media (max-width: 720px) { .interview { grid-template-columns: 1fr; } .interview > img { max-width: 260px; } }

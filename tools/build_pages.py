@@ -12,6 +12,8 @@ from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# Public address used in sitemap.xml and robots.txt. Change if the domain differs.
+SITE = "https://crdc.co.in"
 
 # (file, page id, title, description, hero)
 # hero: None -> module renders the whole page; or dict(eyebrow, title, lede, image, crumbs)
@@ -57,6 +59,8 @@ PUBLIC = [
      dict(eyebrow="Material encyclopedia", title="What things are made of.", lede="Pigments, dyes, stone and grounds — their chemistry, behaviour and history.")),
     ("library.html", "library", "Research Library", "Papers, books, notes and references collected by the CRDC laboratory.",
      dict(eyebrow="Research library", title="Papers, notes and references.", lede="Sources the laboratory reads, cites and returns to.")),
+    ("interviews.html", "interviews", "Artist Interviews", "Conversations with artists, conservators and makers about materials, method and practice.",
+     dict(eyebrow="Artist interviews", title="Conversations on making.", lede="Artists, conservators and craftspeople on materials, method and the long work of practice.")),
     ("consultancy.html", "consultancy", "Consultancy", "Expert consultancy in painting, drawing, sculpture, material research, conservation, art careers and conceptual research.",
      dict(eyebrow="Consultancy", title="Expert counsel, from the studio and the laboratory.", lede="Seven areas of consultancy, online or in person. Choose a service to see its duration, price and availability.", image="assets/images/process/relief-closeup-horizontal.jpg")),
     ("service.html", "service", "Consultation", "A CRDC consultancy service.", None),
@@ -185,6 +189,12 @@ def main():
 </html>
 """
         write(ROOT / "admin" / file, head(title, "CRDC administration", "../", ("pages.css", "admin.css"), "noindex, nofollow") + body)
+    # Search engines: list public pages, keep account and admin areas out.
+    detail = {p[0] for p in PUBLIC if p[4] is None}
+    urls = ["/"] + [f"/{p[0]}" for p in PUBLIC if p[0] not in detail and p[0] not in ("cart.html", "checkout.html", "booking.html")]
+    write(ROOT / "sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+          + "".join(f"  <url><loc>{SITE}{u}</loc></url>\n" for u in urls) + "</urlset>\n")
+    write(ROOT / "robots.txt", f"User-agent: *\nDisallow: /admin/\nDisallow: /customer/\nDisallow: /checkout.html\nDisallow: /cart.html\n\nSitemap: {SITE}/sitemap.xml\n")
     print("pages written")
 
 

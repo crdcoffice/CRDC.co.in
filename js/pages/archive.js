@@ -224,7 +224,30 @@ async function library() {
   </div></section>`;
 }
 
-const PAGES = { concepts, concept, research, 'research-project': researchProject, journal, post, gallery, encyclopedia, library };
+/* --------------------------------------------------------- interviews --- */
+// Video URLs are converted to privacy-friendly embeds; anything else is a link.
+function embed(src) {
+  if (!src) return '';
+  const yt = src.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([\w-]{6,})/);
+  if (yt) return `<div class="embed"><iframe src="https://www.youtube-nocookie.com/embed/${esc(yt[1])}" title="Interview video" loading="lazy" allowfullscreen></iframe></div>`;
+  const vm = src.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+  if (vm) return `<div class="embed"><iframe src="https://player.vimeo.com/video/${esc(vm[1])}" title="Interview video" loading="lazy" allowfullscreen></iframe></div>`;
+  if (/\.(mp4|webm)$/i.test(src)) return `<video class="embed" src="${esc(url(src))}" controls preload="metadata"></video>`;
+  return `<a class="link-arrow" href="${esc(src)}" target="_blank" rel="noopener">Watch ${icon.arrow}</a>`;
+}
+async function interviews() {
+  const rows = await listEntries('interviews');
+  view().innerHTML = `<section class="section is-ivory"><div class="wrap wrap-narrow">
+    ${rows.length ? rows.map((r) => `<article class="interview reveal" id="${esc(r.slug)}">
+      ${r.cover ? `<img src="${esc(thumb(r.cover))}" alt="" loading="lazy">` : ''}
+      <div><p class="eyebrow">${esc(r.subtitle || '')}</p><h2>${esc(r.title)}</h2>${r.summary ? `<p class="lede">${esc(r.summary)}</p>` : ''}
+      ${embed(r.data?.video)}
+      ${r.body ? `<details class="transcript"><summary>Read the conversation</summary><div class="prose">${safeHTML(r.body)}</div></details>` : ''}</div>
+    </article>`).join('') : `<div class="empty"><p>The first conversations are being recorded.</p><p class="small">Artists, conservators and makers who would like to take part can <a href="${url('contact.html')}">write to CRDC</a>.</p></div>`}
+  </div></section>`;
+}
+
+const PAGES = { interviews, concepts, concept, research, 'research-project': researchProject, journal, post, gallery, encyclopedia, library };
 export async function render(page) {
   await PAGES[page]();
   reveal();

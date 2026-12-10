@@ -51,6 +51,7 @@ export const SETTINGS = {
       { label: 'Concepts & Philosophy', href: 'concepts.html', note: 'A philosophical archive' },
       { label: 'Material Encyclopedia', href: 'encyclopedia.html', note: 'Pigments, dyes, stone' },
       { label: 'Research Library', href: 'library.html', note: 'Papers, notes, references' },
+      { label: 'Artist Interviews', href: 'interviews.html', note: 'Conversations on making' },
       { label: 'Custom Materials', href: 'materials.html', note: 'Pigments & surfaces made to order' },
       { label: 'Publications', href: 'publications.html', note: 'Texts and catalogues' },
     ] },
