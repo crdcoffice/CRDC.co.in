@@ -2,6 +2,10 @@
    CRDC — Responsive rules (mobile-first overrides of style.css)
    ========================================================================== */
 
+@media (max-width: 1400px) {
+  .brand-sub { display: none; }
+}
+
 @media (max-width: 1180px) {
   .nav { display: none; }
   .menu-toggle { display: inline-grid; }

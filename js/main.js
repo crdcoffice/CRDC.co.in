@@ -10,7 +10,7 @@ const MODULES = {
   home: './pages/home.js',
   about: './pages/institution.js', 'founding-story': './pages/institution.js', founder: './pages/institution.js',
   timeline: './pages/institution.js', exhibitions: './pages/institution.js', publications: './pages/institution.js',
-  faq: './pages/institution.js', contact: './pages/forms.js', collaborations: './pages/forms.js', fellowship: './pages/forms.js',
+  faq: './pages/institution.js', privacy: './pages/institution.js', contact: './pages/forms.js', collaborations: './pages/forms.js', fellowship: './pages/forms.js',
   commissions: './pages/forms.js', materials: './pages/forms.js',
   concepts: './pages/archive.js', concept: './pages/archive.js', research: './pages/archive.js', 'research-project': './pages/archive.js',
   journal: './pages/archive.js', post: './pages/archive.js', gallery: './pages/archive.js', encyclopedia: './pages/archive.js', library: './pages/archive.js',

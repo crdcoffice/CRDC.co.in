@@ -33,7 +33,7 @@ export function leafCard(e, href, dark = false) {
 const SPECTRUM = [['Red', '#d42a2b'], ['Orange', '#ef7f1e'], ['Yellow', '#f4d11e'], ['Green', '#2ea64f'], ['Blue', '#24b2e4'], ['Indigo', '#3a3fa5'], ['Violet', '#7b2f9e']];
 const OBSERVED = { Red: ['greyish green', '#7d9a84'], Orange: ['greyish blue', '#7f93ad'], Yellow: ['greyish purple', '#8e7f9d'], Green: ['greyish red', '#a8817c'], Blue: ['greyish magenta', '#a07f97'], Indigo: ['greyish orange', '#b09479'], Violet: ['greyish yellow', '#aea37c'] };
 
-function discs() {
+export function discs() {
   return SPECTRUM.map(([name]) => {
     const rest = SPECTRUM.filter(([n]) => n !== name);
     const step = 360 / rest.length;

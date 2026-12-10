@@ -243,16 +243,16 @@ export async function renderLayout() {
 
 function wireHeader() {
   const header = $('.site-header');
-  const dark = document.body.dataset.hero === 'dark';
   let lastY = 0;
   const onScroll = () => {
-    const y = scrollY;
+    const y = scrollY; const dark = document.body.dataset.hero === 'dark';
     header.classList.toggle('is-solid', y > 40 || !dark);
     header.classList.toggle('on-dark', dark && y > 40 && y < innerHeight * 0.8);
     header.classList.toggle('is-hidden', y > 400 && y > lastY && !$('.nav-item.is-open'));
     lastY = y;
   };
   addEventListener('scroll', onScroll, { passive: true }); onScroll();
+  window.crdcHeaderRefresh = onScroll;
 
   $$('.nav-item > button').forEach((b) => b.addEventListener('click', () => {
     const item = b.parentElement; const open = !item.classList.contains('is-open');

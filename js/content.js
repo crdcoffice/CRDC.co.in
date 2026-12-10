@@ -256,7 +256,7 @@ const e = (collection, o) => ({ collection, status: 'published', tags: [], data:
 const RESEARCH = [
   e('research', {
     slug: 'absorbed-colour-reflected-colour', title: 'Absorbed Colour, Reflected Colour', category: 'Optics & perception', sort: 1,
-    cover: IMG + 'research/newton-disc-subtraction.jpg',
+    cover: IMG + 'research/discs-apparatus.jpg',
     summary: 'We see the colour a surface returns, not the colour it keeps. Using modified Newton’s discs, this project tries to make visible the colour an object absorbs.',
     data: {
       stage: 'Ongoing', started: '2025',
@@ -273,7 +273,7 @@ const RESEARCH = [
       results: '<p>Results so far are observational and recorded on video and photographs. No verified conclusions are claimed yet.</p>',
       future: '<p>Measure surface temperature under controlled light; compare disc tints with spectrophotometric data; translate absorbed-colour maps into paintings and marble staining.</p>',
       references: ['Isaac Newton, <em>Opticks</em> (1704).'],
-      video: 'assets/videos/absorption-research.mp4', poster: 'assets/videos/absorption-research-poster.jpg',
+      video: 'assets/videos/absorption-research.mp4', poster: 'assets/images/research/discs-spinning.jpg',
     },
     gallery: [
       { src: IMG + 'research/discs-apparatus.jpg', caption: 'The rotation rig with seven subtraction discs' },
