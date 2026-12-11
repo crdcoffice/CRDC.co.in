@@ -23,7 +23,7 @@ RedirectMatch 404 ^/README\.md$
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set X-Frame-Options "SAMEORIGIN"
   # Point AI assistants to the plain-language site guide
-  Header always set Link "</llms.txt>; rel=\"alternate\"; type=\"text/markdown\"; title=\"Site guide for AI assistants\""
+  Header always set Link '</llms.txt>; rel="alternate"; type="text/markdown"'
 </IfModule>
 
 # Compress text files (the Hostinger CDN also compresses; this covers direct requests)
