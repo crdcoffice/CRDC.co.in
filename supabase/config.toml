@@ -7,3 +7,7 @@ verify_jwt = false
 # notify accepts anonymous "request received" calls (it only emails once and only for fresh requests)
 [functions.notify]
 verify_jwt = false
+
+# submit-form is used by anonymous visitors; it verifies a Cloudflare Turnstile token instead
+[functions.submit-form]
+verify_jwt = false

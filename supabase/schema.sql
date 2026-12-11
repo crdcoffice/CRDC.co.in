@@ -347,6 +347,14 @@ create index if not exists requests_kind_idx on public.requests (kind, status, c
 drop trigger if exists requests_touch on public.requests;
 create trigger requests_touch before update on public.requests for each row execute function public.touch_updated_at();
 
+-- Bot protection (CAPTCHA). When site_settings 'security'.captcha_required is
+-- true, visitors can no longer insert form submissions or newsletter sign-ups
+-- directly: they must go through the submit-form Edge Function, which checks a
+-- Cloudflare Turnstile token on the server first. Off by default.
+create or replace function public.captcha_required() returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select (value->>'captcha_required')::boolean from public.site_settings where key = 'security'), false)
+$$;
+
 -- Spam protection: limit submissions per email address and size of payload
 create or replace function public.requests_guard() returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -901,7 +909,7 @@ create policy artworks_write on public.artworks for all using (public.has_perm('
 create policy orders_read on public.orders for select using (user_id = auth.uid() or public.has_perm('shop'));
 create policy orders_staff on public.orders for update using (public.has_perm('shop')) with check (public.has_perm('shop'));
 
-create policy requests_insert on public.requests for insert with check (user_id is null or user_id = auth.uid());
+create policy requests_insert on public.requests for insert with check ((user_id is null or user_id = auth.uid()) and not public.captcha_required());
 create policy requests_read on public.requests for select using (user_id = auth.uid() or public.has_perm('requests'));
 create policy requests_staff on public.requests for update using (public.has_perm('requests')) with check (public.has_perm('requests'));
 create policy requests_delete on public.requests for delete using (public.is_admin());
@@ -921,7 +929,7 @@ create policy notif_read on public.notifications for select using (user_id = aut
 create policy notif_update on public.notifications for update using (user_id = auth.uid()) with check (user_id = auth.uid());
 create policy notif_staff_insert on public.notifications for insert with check (public.is_staff());
 
-create policy news_insert on public.newsletter_subscribers for insert with check (unsubscribed_at is null);
+create policy news_insert on public.newsletter_subscribers for insert with check (unsubscribed_at is null and not public.captcha_required());
 create policy news_staff on public.newsletter_subscribers for select using (public.has_perm('customers'));
 
 create policy views_staff on public.page_views for select using (public.has_perm('analytics'));
@@ -943,7 +951,8 @@ alter default privileges in schema public revoke execute on functions from publi
 grant execute on function public.get_available_slots(uuid, date), public.get_available_dates(uuid, date, date),
   public.track_view(text, text, text), public.service_price(public.services), public.service_charge(public.services),
   public.entry_is_public(public.entries), public.booking_is_active(public.bookings),
-  public.is_staff(), public.is_admin(), public.has_perm(text), public.current_role_name(), public.short_code(text) to anon, authenticated;
+  public.is_staff(), public.is_admin(), public.has_perm(text), public.current_role_name(), public.short_code(text),
+  public.captcha_required() to anon, authenticated;
 grant execute on function public.reschedule_booking(uuid, timestamptz), public.cancel_booking(uuid, text),
   public.respond_quote(uuid, boolean), public.claim_requests(), public.admin_stats(integer) to authenticated;
 grant execute on all functions in schema public to service_role;

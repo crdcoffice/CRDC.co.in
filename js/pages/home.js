@@ -3,6 +3,7 @@
    ========================================================================== */
 import { $, $$, esc, url, thumb, money, fmtDate, reveal, arrowLink, validate, formData, setBusy, notice, showError, icon } from '../components.js';
 import { getSetting, listArtworks, listEntries, listServiceCategories, submitRequest } from '../database.js';
+import { captchaToken } from '../captcha.js';
 
 /** Fill [data-bind] elements with editable text from Admin → Website → Homepage */
 export function bindText(data, scope = document) {
@@ -123,7 +124,7 @@ export async function render() {
     const d = formData(form); const btn = $('button[type=submit]', form);
     setBusy(btn, true, 'Sending…');
     try {
-      await submitRequest('enquiry', { name: d.name, email: d.email, subject: 'Website enquiry', data: { message: d.message } });
+      await submitRequest('enquiry', { name: d.name, email: d.email, subject: 'Website enquiry', data: { message: d.message }, captcha_token: await captchaToken(form) });
       form.reset(); status.innerHTML = notice('success', 'Thank you.', ' Your message has been received. A confirmation has been sent to your email.');
     } catch (err) { showError(err, status); }
     setBusy(btn, false);

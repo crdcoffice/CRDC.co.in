@@ -9,6 +9,7 @@
 import { $, esc, url, validate, setBusy, notice, showError, configNotice } from './components.js';
 import { supabase, must } from './database.js';
 import { isConfigured } from './config.js';
+import { captchaToken } from './captcha.js';
 import { currentProfile, nextUrl } from './session.js';
 
 const view = () => $('[data-view]');
@@ -55,7 +56,7 @@ async function login(admin) {
     setBusy(btn, true, 'Signing in…');
     try {
       const db = await supabase();
-      const { error } = await db.auth.signInWithPassword({ email: form.email.value.trim(), password: form.password.value });
+      const { error } = await db.auth.signInWithPassword({ email: form.email.value.trim(), password: form.password.value, options: { captchaToken: await captchaToken(form) } });
       if (error) throw new Error(/invalid/i.test(error.message) ? 'Email or password is incorrect.' : /confirm/i.test(error.message) ? 'Please confirm your email address first — check your inbox.' : error.message);
       const profile = await currentProfile();
       if (admin) {
@@ -97,7 +98,7 @@ async function register() {
       const next = nextUrl(url('customer/dashboard.html'));
       const { data, error } = await db.auth.signUp({
         email: form.email.value.trim(), password: form.password.value,
-        options: { data: { full_name: form.full_name.value.trim(), phone: form.phone.value.trim() }, emailRedirectTo: new URL(url('customer/login.html') + '?next=' + encodeURIComponent(next), location.href).href },
+        options: { captchaToken: await captchaToken(form), data: { full_name: form.full_name.value.trim(), phone: form.phone.value.trim() }, emailRedirectTo: new URL(url('customer/login.html') + '?next=' + encodeURIComponent(next), location.href).href },
       });
       if (error) throw new Error(error.message);
       if (data.session) {
@@ -127,7 +128,7 @@ async function reset() {
     const btn = $('button[type=submit]', req); setBusy(btn, true, 'Sending…');
     try {
       const db = await supabase();
-      const { error } = await db.auth.resetPasswordForEmail(req.email.value.trim(), { redirectTo: new URL(url('customer/reset.html'), location.href).href });
+      const { error } = await db.auth.resetPasswordForEmail(req.email.value.trim(), { redirectTo: new URL(url('customer/reset.html'), location.href).href, captchaToken: await captchaToken(req) });
       if (error) throw new Error(error.message);
       // Same message whether or not the address exists (no account enumeration)
       req.innerHTML = notice('success', 'Email sent. ', 'If an account exists for that address, a reset link is on its way. The link expires after one hour.');

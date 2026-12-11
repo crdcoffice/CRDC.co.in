@@ -197,23 +197,30 @@ export async function signedUrl(path, seconds = 600) {
   return must(await db.storage.from(CONFIG.UPLOADS_BUCKET).createSignedUrl(path, seconds)).signedUrl;
 }
 
-/** Submit a form (commission, material, collaboration, enquiry...). */
-export async function submitRequest(kind, { name, email, phone, subject, data, files }) {
+/** Submit a form (commission, material, collaboration, enquiry...).
+ *  captcha_token: from captchaToken(form) when bot protection is on. */
+export async function submitRequest(kind, { name, email, phone, subject, data, files, captcha_token }) {
   if (!isConfigured()) throw new NotConfiguredError('Sending this form');
   const db = await supabase();
   const { data: { user } } = await db.auth.getUser();
   const attachments = await uploadFiles(files);
-  // Insert without reading back: visitors may create requests but not read them (RLS).
-  const id = crypto.randomUUID();
-  must(await db.from('requests').insert({ id, kind, name, email, phone, subject, data, attachments, user_id: user?.id ?? null }));
-  const row = { id };
+  let id;
+  if (captcha_token !== undefined) {
+    // Bot protection on: the server checks the token before storing anything.
+    ({ id } = await invoke('submit-form', { type: 'request', captcha_token, kind, name, email, phone, subject, data, attachments }));
+  } else {
+    // Insert without reading back: visitors may create requests but not read them (RLS).
+    id = crypto.randomUUID();
+    must(await db.from('requests').insert({ id, kind, name, email, phone, subject, data, attachments, user_id: user?.id ?? null }));
+  }
   // Confirmation emails (non-blocking: the request is already safely stored)
-  invoke('notify', { type: 'request', id: row.id }).catch((e) => console.warn('[crdc] notify', e.message));
-  return row;
+  invoke('notify', { type: 'request', id }).catch((e) => console.warn('[crdc] notify', e.message));
+  return { id };
 }
 
-export async function subscribeNewsletter(email, source = 'footer') {
+export async function subscribeNewsletter(email, source = 'footer', captcha_token) {
   if (!isConfigured()) throw new NotConfiguredError('Newsletter sign-up');
+  if (captcha_token !== undefined) { await invoke('submit-form', { type: 'newsletter', captcha_token, email, source }); return; }
   const db = await supabase();
   const { error } = await db.from('newsletter_subscribers').insert({ email, source });
   if (error && !/duplicate|unique/i.test(error.message)) throw new Error(error.message);

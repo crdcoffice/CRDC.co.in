@@ -230,4 +230,24 @@ do $$ begin
   if (select role from public.profiles where email = 'bob@example.com') <> 'editor' then raise exception 'admin could not set role'; end if;
 end $$;
 
-\echo '  ✓ slots, pricing, holds, double-booking, payments, refunds, RLS, spam limit, quotes, orders, courses, analytics'
+
+-- 15. CAPTCHA enforcement -----------------------------------------------------
+insert into public.site_settings (key, value) values ('security', '{"captcha_required": true}');
+set role anon;
+do $$ begin
+  begin insert into public.requests (kind, name, email) values ('enquiry', 'Bot', 'bot@example.com'); raise exception 'anon bypassed captcha (requests)';
+  exception when insufficient_privilege then null; end;
+  begin insert into public.newsletter_subscribers (email) values ('bot@example.com'); raise exception 'anon bypassed captcha (newsletter)';
+  exception when insufficient_privilege then null; end;
+end $$;
+reset role;
+-- The Edge Function inserts with the service role after verifying the token
+set role service_role;
+insert into public.requests (kind, name, email) values ('enquiry', 'Human', 'human@example.com');
+reset role;
+delete from public.site_settings where key = 'security';
+set role anon;
+insert into public.newsletter_subscribers (email) values ('ok@example.com');
+reset role;
+
+\echo '  ✓ slots, pricing, holds, double-booking, payments, refunds, RLS, spam limit, quotes, orders, courses, analytics, captcha'

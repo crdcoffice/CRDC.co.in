@@ -125,7 +125,11 @@ supabase functions deploy razorpay-webhook --no-verify-jwt
 supabase functions deploy notify --no-verify-jwt
 ```
 
-`razorpay-webhook` is called by Razorpay and authenticates with its HMAC signature instead of a login. `notify` accepts the "request received" email from visitors who are not logged in; every other kind of notification it sends checks the caller's role. The same settings are recorded in `supabase/config.toml`.
+```bash
+supabase functions deploy submit-form --no-verify-jwt
+```
+
+`razorpay-webhook` is called by Razorpay and authenticates with its HMAC signature instead of a login. `notify` accepts the "request received" email from visitors who are not logged in; every other kind of notification it sends checks the caller's role. `submit-form` is used by visitors who are not logged in and checks a Cloudflare Turnstile token instead. The same settings are recorded in `supabase/config.toml`.
 
 | Function | Called by | Does |
 | --- | --- | --- |
@@ -135,6 +139,7 @@ supabase functions deploy notify --no-verify-jwt
 | `booking-cancel` | Customer | Cancels inside the allowed window and starts the refund (automatic or for approval, per settings) |
 | `admin-refund` | Admin with bookings or shop permission | Full or partial refund through Razorpay |
 | `notify` | Site and admin | Request received, quotation sent, booking and order updates, reschedules |
+| `submit-form` | Visitors (when bot protection is on) | Verifies the Turnstile token with Cloudflare, then stores the form or newsletter sign-up |
 
 ## 6. Create the first administrator
 
@@ -144,7 +149,29 @@ See [ADMIN.md](ADMIN.md#first-administrator).
 
 Sign in to `/admin/login.html`, open **Settings → Import starter content** and press **Import**. This copies the services, artworks, research projects, journal posts, timeline, encyclopedia, FAQs and page texts from `js/content.js` into the database, so they can be edited. Existing records are never overwritten, so it is safe to press again.
 
-## 8. Check
+## 8. Turn on bot protection (CAPTCHA)
+
+Forms (enquiries, commissions, materials, collaborations, the newsletter) and sign-up, sign-in and password reset can be protected by **Cloudflare Turnstile**. It is free, and most visitors see nothing: the check runs when the form is sent and only asks for a click if Cloudflare is unsure. Every token is verified on the server, never only in the browser.
+
+Do the steps in this order. Doing step 4 before steps 1–3 would block every form.
+
+1. **Cloudflare:** sign in at dash.cloudflare.com → Turnstile → *Add widget*. Add the hostnames `crdc.co.in` and `www.crdc.co.in`, mode *Managed*. Copy the **site key** (public) and the **secret key** (private).
+2. **Edge Function secret:** add `TURNSTILE_SECRET_KEY` with the secret key (Supabase → Edge Functions → Secrets). The `submit-form` function uses it.
+3. **Website:** put the site key in `js/config.js` → `TURNSTILE_SITE_KEY`. From now on every form sends a token.
+4. **Enforce it:**
+   - Supabase → Authentication → Attack Protection → *Enable CAPTCHA protection*, provider **Turnstile**, paste the **secret key**. Sign-up, sign-in and reset now require a valid token.
+   - Block direct form inserts, so the only way in is through the verified function (SQL editor):
+
+     ```sql
+     insert into public.site_settings (key, value) values ('security', '{"captcha_required": true}')
+     on conflict (key) do update set value = excluded.value;
+     ```
+
+To switch the form check off again, set `captcha_required` to `false` (or delete the row), and clear `TURNSTILE_SITE_KEY`.
+
+The database's own spam limit (5 submissions per email per hour, size limits) and the hidden honeypot field stay active either way.
+
+## 9. Check
 
 - Register a customer account with a real address, confirm the email, sign in.
 - Book a consultation in Razorpay **test mode** and pay with a test card. The booking appears in *My account → Bookings* and in *Admin → Bookings*, and the confirmation email arrives.

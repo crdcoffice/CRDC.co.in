@@ -6,6 +6,7 @@
 import DOMPurify from './vendor/purify.es.mjs';
 import { CONFIG, isConfigured } from './config.js';
 import { getSetting, subscribeNewsletter, NotConfiguredError } from './database.js';
+import { captchaToken } from './captcha.js';
 
 /* ----------------------------------------------------------- basics ----- */
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -233,7 +234,7 @@ export async function renderLayout() {
       e.preventDefault();
       if (form.website.value) return; // honeypot
       if (!form.email.checkValidity()) { toast('Please enter a valid email address.', 'error'); return; }
-      try { await subscribeNewsletter(form.email.value.trim()); form.reset(); toast('Thank you — you are subscribed.', 'success'); }
+      try { await subscribeNewsletter(form.email.value.trim(), 'footer', await captchaToken(form)); form.reset(); toast('Thank you — you are subscribed.', 'success'); }
       catch (err) { showError(err); }
     });
   }
