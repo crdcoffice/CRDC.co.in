@@ -42,7 +42,8 @@ async function login(admin) {
       <div data-status aria-live="polite"></div>
       <button class="btn ${admin ? 'gold' : ''} full-w" type="submit" ${isConfigured() ? '' : 'disabled'}>Sign in</button>
       <p class="small"><a href="${url('customer/reset.html')}">Forgotten your password?</a></p>
-      ${admin ? '' : `<p class="small">New to CRDC? <a href="${url('customer/register.html')}${location.search}">Create an account</a></p>`}
+      ${admin ? '' : `<p class="small">New to CRDC? <a href="${url('customer/register.html')}${location.search}">Create an account</a></p>
+      <p class="small muted">CRDC staff? <a href="${url('admin/login.html')}">Staff sign in</a></p>`}
     </form>`, admin);
   wireShow();
   if (!isConfigured()) return;
