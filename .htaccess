@@ -8,13 +8,8 @@ RedirectMatch 404 /\.(git|github)(/|$)
 RedirectMatch 404 ^/(supabase|tools|docs)(/|$)
 RedirectMatch 404 /\.htaccess$
 
-# Always use HTTPS
-<IfModule mod_rewrite.c>
-  RewriteEngine On
-  RewriteCond %{HTTPS} !=on
-  RewriteCond %{HTTP:X-Forwarded-Proto} !=https
-  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
-</IfModule>
+# HTTPS redirect: turned on in hPanel (Websites → Security → SSL → Force HTTPS)
+# once the certificate is active, so the site still opens while SSL is being issued.
 
 # Basic security headers
 <IfModule mod_headers.c>
