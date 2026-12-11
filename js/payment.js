@@ -10,7 +10,7 @@
    processing, the result is "pending" — never "confirmed".
    ========================================================================== */
 import { paymentsConfigured } from './config.js';
-import { invoke, NotConfiguredError } from './database.js';
+import { invoke } from './database.js';
 
 let loader;
 function loadCheckout() {
@@ -50,7 +50,7 @@ async function verify(response, onStatus) {
  * Rejects with err.cancelled = true if the customer closes the window.
  */
 export async function pay(body, { onStatus } = {}) {
-  if (!paymentsConfigured()) throw new NotConfiguredError('Online payment');
+  if (!paymentsConfigured()) throw new Error('Online payment is not open yet, so nothing has been charged and no booking was made. Please try again soon, or contact us to book.');
   onStatus?.('Preparing secure payment…');
   const created = await invoke('payments-create', body);
   if (created.free) return created; // nothing to pay (e.g. free session awaiting approval)
