@@ -935,8 +935,11 @@ grant insert on public.requests, public.newsletter_subscribers to anon;
 grant all on all tables in schema public to service_role;
 grant usage, select on all sequences in schema public to authenticated, service_role;
 
--- Functions: revoke the default PUBLIC execute, then grant deliberately
-revoke execute on all functions in schema public from public;
+-- Functions: revoke every default execute grant, then grant deliberately.
+-- Supabase grants execute on new functions to anon and authenticated directly
+-- (not only through PUBLIC), so all three must be revoked here.
+revoke execute on all functions in schema public from public, anon, authenticated;
+alter default privileges in schema public revoke execute on functions from public, anon, authenticated;
 grant execute on function public.get_available_slots(uuid, date), public.get_available_dates(uuid, date, date),
   public.track_view(text, text, text), public.service_price(public.services), public.service_charge(public.services),
   public.entry_is_public(public.entries), public.booking_is_active(public.bookings),
@@ -944,6 +947,14 @@ grant execute on function public.get_available_slots(uuid, date), public.get_ava
 grant execute on function public.reschedule_booking(uuid, timestamptz), public.cancel_booking(uuid, text),
   public.respond_quote(uuid, boolean), public.claim_requests(), public.admin_stats(integer) to authenticated;
 grant execute on all functions in schema public to service_role;
+
+-- Pin search_path on helpers that are not SECURITY DEFINER (Supabase advisor)
+alter function public.touch_updated_at() set search_path = public;
+alter function public.entry_is_public(public.entries) set search_path = public;
+alter function public.service_price(public.services) set search_path = public;
+alter function public.service_charge(public.services) set search_path = public;
+alter function public.booking_is_active(public.bookings) set search_path = public;
+alter function public.quotes_calc() set search_path = public;
 -- trigger functions need no grants; money-moving functions remain service_role only:
 --   create_booking_hold, create_order_hold, create_course_hold, quote_amount_due, finalize_payment, expire_stale_holds
 

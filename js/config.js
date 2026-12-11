@@ -12,9 +12,9 @@
    ========================================================================== */
 
 export const CONFIG = {
-  SUPABASE_URL: '',            // e.g. 'https://abcdefgh.supabase.co'
-  SUPABASE_ANON_KEY: '',       // Project Settings → API → anon public key
-  RAZORPAY_KEY_ID: '',         // e.g. 'rzp_live_xxxxxxxx' (public key id only)
+  SUPABASE_URL: 'https://uqnfkazvvkdewbgftnig.supabase.co',
+  SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVxbmZrYXp2dmtkZXdiZ2Z0bmlnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY5NTk5ODAsImV4cCI6MjExMjUzNTk4MH0.JvSf0COft0CA2Xg_8cDKUJOviDwikPO8Dsgm15Sv-Fg', // public anon key (safe: RLS enforces access)
+  RAZORPAY_KEY_ID: '',         // e.g. 'rzp_live_xxxxxxxx' (public key id only). Empty = payment buttons stay disabled.
 
   SITE_NAME: 'CRDC',
   STUDIO_TIMEZONE: 'Asia/Kolkata',

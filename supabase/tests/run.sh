@@ -16,4 +16,6 @@ $PSQL -f "$HERE/00_stub_supabase.sql"
 $PSQL -f "$HERE/../schema.sql"
 $PSQL -o /dev/null -f "$HERE/../schema.sql"   # must be re-runnable
 $PSQL -o /dev/null -f "$HERE/10_tests.sql"
+$PSQL -o /dev/null -f "$HERE/../seed.sql"
+$PSQL -o /dev/null -f "$HERE/../seed.sql"   # starter content must be re-runnable too
 echo "All database tests passed."
