@@ -8,12 +8,19 @@ module (js/pages/*.js etc.) renders the live content into [data-view].
 Run from the repository root:  python3 tools/build_pages.py
 Edit the PAGES table below, never the generated .html files by hand.
 """
+from datetime import date
 from html import escape
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 # Public address used in sitemap.xml and robots.txt. Change if the domain differs.
 SITE = "https://crdc.co.in"
+# Public contact address, shown in the no-JavaScript footer and llms.txt.
+# Keep in step with Admin -> Settings -> Site & contact.
+EMAIL = "contact@crdc.co.in"
+# How AI systems may use the site's content (https://contentsignals.org):
+# appear in search and AI answers, but not be used to train AI models.
+CONTENT_SIGNAL = "search=yes, ai-input=yes, ai-train=no"
 
 # (file, page id, title, description, hero)
 # hero: None -> module renders the whole page; or dict(eyebrow, title, lede, image, crumbs)
@@ -104,9 +111,11 @@ ADMIN = [
 ]
 
 
-def head(title, desc, root, extra_css=(), robots=None):
+def head(title, desc, root, extra_css=(), robots=None, canonical=None):
     css = "".join(f'\n  <link rel="stylesheet" href="{root}css/{c}">' for c in ("style.css", *extra_css, "responsive.css"))
     rb = f'\n  <meta name="robots" content="{robots}">' if robots else ""
+    if canonical:
+        rb += f'\n  <link rel="canonical" href="{SITE}{canonical}">\n  <meta property="og:url" content="{SITE}{canonical}">'
     return f"""<!DOCTYPE html>
 <html lang="en" class="no-js">
 <head>
@@ -121,6 +130,18 @@ def head(title, desc, root, extra_css=(), robots=None):
   <link rel="preload" href="{root}assets/fonts/crdc-matra.woff2" as="font" type="font/woff2" crossorigin>{css}
   <script type="module" src="{root}js/main.js"></script>
 </head>"""
+
+
+# Plain links inside #site-footer, replaced by the full footer when the page
+# script runs. They let search engines, AI tools and visitors without
+# JavaScript reach the key pages and the contact address.
+STATIC_FOOTER = f"""<div id="site-footer"><nav class="wrap small" aria-label="Site">
+    <a href="{{root}}about.html">About</a> · <a href="{{root}}research.html">Research</a> · <a href="{{root}}consultancy.html">Consultancy</a> · <a href="{{root}}artworks.html">Artworks</a> · <a href="{{root}}education.html">Education</a> · <a href="{{root}}contact.html">Contact</a> · <a href="{{root}}faq.html">FAQs</a> · <a href="{{root}}privacy.html">Privacy &amp; terms</a> · <a href="mailto:{EMAIL}">{EMAIL}</a>
+  </nav></div>"""
+
+
+def static_footer(root=""):
+    return STATIC_FOOTER.replace("{root}", root)
 
 
 def hero_html(h):
@@ -157,7 +178,9 @@ def main():
 </body>
 </html>
 """
-        write(ROOT / file, head(title, desc, "", ("pages.css",)) + body)
+        indexable = hero is not None and file not in ("cart.html", "checkout.html")
+        body = body.replace('<div id="site-footer"></div>', static_footer())
+        write(ROOT / file, head(title, desc, "", ("pages.css",), canonical=f"/{file}" if indexable else None) + body)
 
     # Alias kept for the suggested file name in the brief
     write(ROOT / "artwork-details.html", head("Artwork", "An original artwork from CRDC.", "") .replace(
@@ -204,7 +227,7 @@ def main():
   </header>
     <div data-page-error class="wrap"></div>
   </main>
-  <div id="site-footer"></div>
+""" + static_footer("/") + """
 </body>
 </html>
 """)
@@ -213,8 +236,30 @@ def main():
     detail = {p[0] for p in PUBLIC if p[4] is None}
     urls = ["/"] + [f"/{p[0]}" for p in PUBLIC if p[0] not in detail and p[0] not in ("cart.html", "checkout.html", "booking.html")]
     write(ROOT / "sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-          + "".join(f"  <url><loc>{SITE}{u}</loc></url>\n" for u in urls) + "</urlset>\n")
-    write(ROOT / "robots.txt", f"User-agent: *\nDisallow: /admin/\nDisallow: /customer/\nDisallow: /checkout.html\nDisallow: /cart.html\n\nSitemap: {SITE}/sitemap.xml\n")
+          + "".join(f"  <url><loc>{SITE}{u}</loc><lastmod>{date.today().isoformat()}</lastmod></url>\n" for u in urls) + "</urlset>\n")
+    write(ROOT / "robots.txt", f"User-agent: *\nContent-Signal: {CONTENT_SIGNAL}\nAllow: /\nDisallow: /admin/\nDisallow: /customer/\nDisallow: /checkout.html\nDisallow: /cart.html\n\nSitemap: {SITE}/sitemap.xml\n")
+
+    # llms.txt (https://llmstxt.org): a short Markdown guide for AI assistants.
+    listed = {u.lstrip("/") for u in urls}
+    groups = [
+        ("The institution", ["about.html", "founding-story.html", "founder.html", "timeline.html", "exhibitions.html", "publications.html", "collaborations.html", "fellowship.html"]),
+        ("Research and archive", ["research.html", "concepts.html", "encyclopedia.html", "library.html", "journal.html", "interviews.html", "gallery.html"]),
+        ("Services", ["consultancy.html", "commissions.html", "materials.html", "education.html", "artworks.html"]),
+        ("Practical", ["contact.html", "faq.html", "privacy.html"]),
+    ]
+    info = {p[0]: (p[2], p[3]) for p in PUBLIC}
+    lines = ["# CRDC", "",
+             "> CRDC is an artist-founded institution in West Bengal, India, for visual art, material research, "
+             "conservation, consultancy, publications and education, founded by the artist and researcher Souvik Saha.", "",
+             "CRDC works with painting, marble, pigment and conservation as research: a studio, a laboratory and an archive in one. "
+             "It offers paid consultations (online or in person), commissioned artworks, custom pigments and surface treatments, "
+             "workshops, and original artworks for acquisition. Prices are in Indian rupees (INR).", "",
+             f"Contact: {EMAIL} · {SITE}/contact.html", ""]
+    for heading, files in groups:
+        lines += [f"## {heading}", ""]
+        lines += [f"- [{info[f][0]}]({SITE}/{f}): {info[f][1]}" for f in files if f in listed]
+        lines.append("")
+    write(ROOT / "llms.txt", "\n".join(lines))
     print("pages written")
 
 

@@ -7,15 +7,84 @@
   <meta name="description" content="CRDC is an artist-founded institution for visual art, material research, conservation and education, founded by artist and researcher Souvik Saha.">
   <meta property="og:title" content="CRDC — Matter remembers what form forgets.">
   <meta property="og:description" content="An artist-founded institution for art, material research, conservation and learning.">
-  <meta property="og:image" content="assets/images/works/strata-of-becoming.jpg">
+  <meta property="og:image" content="https://crdc.co.in/assets/images/works/strata-of-becoming.jpg">
+  <meta property="og:url" content="https://crdc.co.in/">
+  <meta property="og:type" content="website">
+  <link rel="canonical" href="https://crdc.co.in/">
   <meta name="theme-color" content="#0d1530">
   <link rel="icon" href="assets/logo/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="assets/fonts/crdc-matra.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="assets/images/process/relief-closeup-erosion.jpg" as="image">
+  <link rel="preload" href="assets/fonts/cormorant-garamond-latin-400-italic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/hanken-grotesk-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/images/process/relief-closeup-erosion-sm.webp" as="image" type="image/webp" media="(max-width: 600px)">
+  <link rel="preload" href="assets/images/process/relief-closeup-erosion.webp" as="image" type="image/webp" media="(min-width: 601px)">
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/home.css">
   <link rel="stylesheet" href="css/responsive.css">
   <script type="module" src="js/main.js"></script>
+  <script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "Organization",
+   "@id": "https://crdc.co.in/#organization",
+   "name": "CRDC",
+   "url": "https://crdc.co.in/",
+   "logo": "https://crdc.co.in/assets/logo/crdc-seal-gold.svg",
+   "image": "https://crdc.co.in/assets/images/works/strata-of-becoming.jpg",
+   "description": "An artist-founded institution for visual art, material research, conservation, consultancy, publications and education.",
+   "slogan": "Matter remembers what form forgets.",
+   "email": "contact@crdc.co.in",
+   "address": {
+    "@type": "PostalAddress",
+    "addressRegion": "West Bengal",
+    "addressCountry": "IN"
+   },
+   "founder": {
+    "@id": "https://crdc.co.in/founder.html#person"
+   },
+   "contactPoint": {
+    "@type": "ContactPoint",
+    "contactType": "customer service",
+    "email": "contact@crdc.co.in",
+    "url": "https://crdc.co.in/contact.html",
+    "availableLanguage": [
+     "en"
+    ]
+   },
+   "knowsAbout": [
+    "Visual art",
+    "Material research",
+    "Art conservation",
+    "Pigments and dyes",
+    "Marble relief and sculpture",
+    "Art education"
+   ]
+  },
+  {
+   "@type": "Person",
+   "@id": "https://crdc.co.in/founder.html#person",
+   "name": "Souvik Saha",
+   "jobTitle": "Artist, researcher and founder of CRDC",
+   "url": "https://crdc.co.in/founder.html",
+   "worksFor": {
+    "@id": "https://crdc.co.in/#organization"
+   }
+  },
+  {
+   "@type": "WebSite",
+   "@id": "https://crdc.co.in/#website",
+   "url": "https://crdc.co.in/",
+   "name": "CRDC",
+   "inLanguage": "en",
+   "publisher": {
+    "@id": "https://crdc.co.in/#organization"
+   }
+  }
+ ]
+}
+  </script>
 </head>
 <body data-page="home" data-hero="dark">
   <div id="site-header"></div>
@@ -24,7 +93,7 @@
     <!-- OPENING ---------------------------------------------------------- -->
     <section class="opening" aria-label="Introduction">
       <div class="opening-media" data-hero-media>
-        <figure class="is-active"><img src="assets/images/process/relief-closeup-erosion.jpg" alt="Close-up of an eroded marble relief by Souvik Saha" fetchpriority="high"></figure>
+        <figure class="is-active"><picture><source type="image/webp" media="(max-width: 600px)" srcset="assets/images/process/relief-closeup-erosion-sm.webp"><source type="image/webp" srcset="assets/images/process/relief-closeup-erosion.webp"><source media="(max-width: 600px)" srcset="assets/images/process/relief-closeup-erosion-sm.jpg"><img src="assets/images/process/relief-closeup-erosion.jpg" alt="Close-up of an eroded marble relief by Souvik Saha" width="1350" height="1800" fetchpriority="high"></picture></figure>
       </div>
       <p class="opening-caption" data-hero-caption>Marble relief, detail — eroded surface</p>
       <div class="opening-inner">
@@ -243,6 +312,8 @@
     </section>
   </main>
 
-  <div id="site-footer"></div>
+  <div id="site-footer"><nav class="wrap small" aria-label="Site">
+    <a href="about.html">About</a> · <a href="research.html">Research</a> · <a href="consultancy.html">Consultancy</a> · <a href="artworks.html">Artworks</a> · <a href="education.html">Education</a> · <a href="contact.html">Contact</a> · <a href="faq.html">FAQs</a> · <a href="privacy.html">Privacy &amp; terms</a> · <a href="mailto:contact@crdc.co.in">contact@crdc.co.in</a>
+  </nav></div>
 </body>
 </html>

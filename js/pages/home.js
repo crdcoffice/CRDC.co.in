@@ -44,15 +44,39 @@ export function discs() {
   }).join('');
 }
 
+// Bundled images (assets/images/*.jpg) have -sm and .webp siblings made by
+// tools/build_webp.py: phones get the small file, modern browsers the WebP.
+// Other addresses (e.g. uploads from the dashboard) are used as they are.
+function heroPicture(src, lazy) {
+  const a = lazy ? 'data-srcset' : 'srcset';
+  if (!/^assets\/images\/.+\.jpg$/.test(src) || src.endsWith('-sm.jpg')) {
+    return lazy ? `<img data-src="${esc(url(src))}" alt="">` : `<img src="${esc(url(src))}" alt="" fetchpriority="high">`;
+  }
+  const base = esc(url(src.replace(/\.jpg$/, '')));
+  return `<picture><source type="image/webp" media="(max-width: 600px)" ${a}="${base}-sm.webp"><source type="image/webp" ${a}="${base}.webp">`
+    + `<source media="(max-width: 600px)" ${a}="${base}-sm.jpg"><img ${lazy ? 'data-src' : 'src'}="${base}.jpg" alt=""${lazy ? '' : ' fetchpriority="high"'}></picture>`;
+}
+
+// Start downloading a slide's image (once), so it is ready before it fades in.
+function loadSlide(fig) {
+  $$('[data-srcset]', fig).forEach((s) => { s.srcset = s.dataset.srcset; s.removeAttribute('data-srcset'); });
+  $$('[data-src]', fig).forEach((s) => { s.src = s.dataset.src; s.removeAttribute('data-src'); });
+}
+
 async function heroSlideshow(home) {
   const box = $('[data-hero-media]'); const cap = $('[data-hero-caption]');
   const imgs = home.hero_images || [];
-  if (imgs.length < 2) return;
-  box.innerHTML = imgs.map((src, i) => `<figure class="${i === 0 ? 'is-active' : ''}"><img src="${esc(url(src))}" alt="" ${i ? 'loading="lazy"' : 'fetchpriority="high"'}></figure>`).join('');
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (!imgs.length) return;
+  // The built-in first slide is already in the page; replace it only if the dashboard set a different one.
+  if (imgs[0] !== 'assets/images/process/relief-closeup-erosion.jpg') box.innerHTML = `<figure class="is-active">${heroPicture(imgs[0], false)}</figure>`;
+  if (imgs.length < 2 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  // The other slides load one at a time, just ahead of their turn.
+  box.insertAdjacentHTML('beforeend', imgs.slice(1).map((src) => `<figure>${heroPicture(src, true)}</figure>`).join(''));
   let i = 0; const figs = $$('figure', box);
+  const preloadNext = () => loadSlide(figs[(i + 1) % figs.length]);
+  if (document.readyState === 'complete') preloadNext(); else addEventListener('load', preloadNext, { once: true });
   setInterval(() => {
-    figs[i].classList.remove('is-active'); i = (i + 1) % figs.length; figs[i].classList.add('is-active');
+    figs[i].classList.remove('is-active'); i = (i + 1) % figs.length; loadSlide(figs[i]); figs[i].classList.add('is-active'); preloadNext();
     cap.style.opacity = 0; setTimeout(() => { cap.textContent = home.hero_captions?.[i] || ''; cap.style.opacity = 1; }, 700);
   }, 6500);
 }
