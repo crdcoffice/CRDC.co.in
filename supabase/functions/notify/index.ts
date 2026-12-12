@@ -39,7 +39,7 @@ Deno.serve(handle(async (req) => {
     const items = (q.items ?? []).map((i: { label: string; amount_paise: number }) => [i.label, rupees(i.amount_paise, q.currency)] as [string, string]);
     await sendEmail(r.email, `Your quotation from CRDC — ${q.number}`, `<p>Dear ${esc(r.name)},</p>${q.message ? `<p>${esc(q.message)}</p>` : ''}` +
       rows([['Quotation', q.number], ['For', r.code], ...items, ['Discount', q.discount_paise ? rupees(q.discount_paise, q.currency) : ''], ['Total', rupees(q.total_paise, q.currency)], ['Deposit to begin', q.deposit_paise ? rupees(q.deposit_paise, q.currency) : 'Full payment'], ['Valid until', q.valid_until]]) +
-      `<p>Sign in with this email address to accept the quotation and pay securely.</p>` + button(siteUrl('customer/requests.html'), 'Review & accept'));
+      `<p>Sign in with this email address to review and accept the quotation. The payment details will then appear in your account.</p>` + button(siteUrl('customer/requests.html'), 'Review & accept'));
     if (q.user_id) await db.from('notifications').insert({ user_id: q.user_id, title: 'New quotation', body: `${q.number} · ${rupees(q.total_paise, q.currency)}`, link: 'customer/requests.html' });
     return json(req, { ok: true });
   }

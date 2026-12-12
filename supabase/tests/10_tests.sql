@@ -250,4 +250,75 @@ set role anon;
 insert into public.newsletter_subscribers (email) values ('ok@example.com');
 reset role;
 
-\echo '  ✓ slots, pricing, holds, double-booking, payments, refunds, RLS, spam limit, quotes, orders, courses, analytics, captcha'
+
+-- 14. Offline payment & tracking: commission and artwork purchase ----------------
+insert into public.requests (id, kind, user_id, name, email, subject) values
+  ('00000000-0000-0000-0000-00000000d101', 'commission', '00000000-0000-0000-0000-0000000000b2', 'Bob', 'bob@example.com', 'Portrait'),
+  ('00000000-0000-0000-0000-00000000d102', 'artwork_enquiry', '00000000-0000-0000-0000-0000000000b2', 'Bob', 'bob@example.com', 'Artwork: W2');
+insert into public.quotes (id, request_id, user_id, items, deposit_paise, status) values
+  ('00000000-0000-0000-0000-00000000e101', '00000000-0000-0000-0000-00000000d101', '00000000-0000-0000-0000-0000000000b2', '[{"label":"Portrait","amount_paise":1000000}]', 400000, 'sent'),
+  ('00000000-0000-0000-0000-00000000e102', '00000000-0000-0000-0000-00000000d102', '00000000-0000-0000-0000-0000000000b2', '[{"label":"W2","amount_paise":500000}]', 0, 'sent');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b2', false);
+do $$ begin
+  -- receipt not allowed before acceptance
+  begin insert into public.quote_payments (quote_id, user_id, amount_paise, file) values ('00000000-0000-0000-0000-00000000e101', auth.uid(), 400000, jsonb_build_object('path', auth.uid()::text || '/r.jpg'));
+    raise exception 'receipt accepted before quote acceptance';
+  exception when others then if sqlerrm not like 'This quotation is not awaiting payment%' then raise; end if; end;
+end $$;
+select public.respond_quote('00000000-0000-0000-0000-00000000e101', true);
+select public.respond_quote('00000000-0000-0000-0000-00000000e102', true);
+do $$ begin
+  if (select stage from public.requests where id = '00000000-0000-0000-0000-00000000d101') <> 'accepted' then raise exception 'stage not accepted'; end if;
+  -- customer cannot set payment details, change stage or confirm receipts
+  update public.quotes set payment_link = 'x' where id = '00000000-0000-0000-0000-00000000e101';
+  if (select payment_link from public.quotes where id = '00000000-0000-0000-0000-00000000e101') is not null then raise exception 'customer edited payment details'; end if;
+  update public.requests set stage = 'delivered' where id = '00000000-0000-0000-0000-00000000d101';
+  if (select stage from public.requests where id = '00000000-0000-0000-0000-00000000d101') <> 'accepted' then raise exception 'customer changed stage'; end if;
+  begin insert into public.quote_payments (quote_id, user_id, amount_paise, file) values ('00000000-0000-0000-0000-00000000e101', auth.uid(), 400000, '{"path":"someoneelse/r.jpg"}');
+    raise exception 'receipt outside own folder accepted';
+  exception when others then if sqlerrm <> 'Please attach the payment receipt' then raise; end if; end;
+end $$;
+reset role;
+-- staff send payment details
+update public.quotes set payment_link = 'https://example.com/pay', bank_details = 'A/c 123', payment_part = 'advance', payment_requested_at = now()
+ where id in ('00000000-0000-0000-0000-00000000e101', '00000000-0000-0000-0000-00000000e102');
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b2', false);
+insert into public.quote_payments (id, quote_id, user_id, amount_paise, status, file) values
+  ('00000000-0000-0000-0000-00000000f101', '00000000-0000-0000-0000-00000000e101', '00000000-0000-0000-0000-0000000000b2', 400000, 'confirmed', '{"path":"00000000-0000-0000-0000-0000000000b2/r.jpg"}'),
+  ('00000000-0000-0000-0000-00000000f102', '00000000-0000-0000-0000-00000000e102', '00000000-0000-0000-0000-0000000000b2', 500000, 'submitted', '{"path":"00000000-0000-0000-0000-0000000000b2/r2.jpg"}');
+do $$ begin
+  if (select status from public.quote_payments where id = '00000000-0000-0000-0000-00000000f101') <> 'submitted' then raise exception 'customer self-confirmed receipt'; end if;
+  if (select stage from public.requests where id = '00000000-0000-0000-0000-00000000d101') <> 'payment_review' then raise exception 'stage not payment_review'; end if;
+  update public.quote_payments set status = 'confirmed' where id = '00000000-0000-0000-0000-00000000f101';
+  if (select status from public.quote_payments where id = '00000000-0000-0000-0000-00000000f101') <> 'submitted' then raise exception 'customer confirmed own receipt'; end if;
+end $$;
+-- admin confirms both
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', false);
+update public.quote_payments set status = 'confirmed' where id in ('00000000-0000-0000-0000-00000000f101', '00000000-0000-0000-0000-00000000f102');
+insert into public.request_updates (request_id, title, body) values ('00000000-0000-0000-0000-00000000d101', 'Sketch done', 'First layer.');
+update public.requests set stage = 'drying' where id = '00000000-0000-0000-0000-00000000d101';
+reset role;
+do $$ begin
+  if (select status from public.quotes where id = '00000000-0000-0000-0000-00000000e101') <> 'deposit_paid' then raise exception 'commission quote not deposit_paid'; end if;
+  if (select status from public.quotes where id = '00000000-0000-0000-0000-00000000e102') <> 'paid' then raise exception 'artwork quote not paid'; end if;
+  if (select stage from public.requests where id = '00000000-0000-0000-0000-00000000d102') <> 'payment_confirmed' then raise exception 'artwork stage wrong'; end if;
+  if (select stage || '/' || status from public.requests where id = '00000000-0000-0000-0000-00000000d101') <> 'drying/in_progress' then raise exception 'commission stage wrong'; end if;
+  if (select stage from public.request_updates where request_id = '00000000-0000-0000-0000-00000000d101') <> 'in_progress' then raise exception 'update stage not recorded'; end if;
+  if (select count(*) from public.notifications where user_id = '00000000-0000-0000-0000-0000000000b2' and title in ('Payment details added', 'Payment confirmed', 'New progress update', 'Drying & waiting period')) < 6 then raise exception 'notifications missing'; end if;
+end $$;
+-- other customers see nothing
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', false);
+do $$ begin
+  if exists (select 1 from public.quote_payments where user_id <> auth.uid()) then raise exception 'receipt leak'; end if;
+  if exists (select 1 from public.request_updates) then raise exception 'progress update leak'; end if;
+end $$;
+reset role;
+update public.requests set stage = 'delivered' where id = '00000000-0000-0000-0000-00000000d101';
+do $$ begin
+  if (select status from public.requests where id = '00000000-0000-0000-0000-00000000d101') <> 'completed' then raise exception 'delivered not completed'; end if;
+end $$;
+
+\echo '  ✓ slots, pricing, holds, double-booking, payments, refunds, RLS, spam limit, quotes, orders, courses, analytics, captcha, offline payments & tracking'

@@ -15,15 +15,21 @@ const PAGES = [
   ['site', 'Site & contact'], ['theme', 'Colours & logo'], ['nav', 'Navigation'], ['footer', 'Footer'],
   ['page:home', 'Homepage'], ['page:about', 'About'], ['page:story', 'Founding story'], ['page:founder', 'Founder'],
   ['page:fellowship', 'Fellowship page'], ['page:privacy', 'Privacy & terms'],
+  ['support', 'Support contacts (on bills)'], ['payment_details', 'Payment details (commissions & artworks)'],
 ];
 const EXTRA = {
   site: { gstin: '' },
   'page:fellowship': { title: 'A year inside the laboratory.', status: 'The first call for applications will be announced here and in the newsletter.', body: '' },
   'page:privacy': { body: '', updated: '' },
+  support: { phone: '+91 7558702489', email: 'crdcoffice01@gmail.com', email_alt: 'crdcoffice01@crdc.co.in', note: '' },
+  payment_details: { bank_details: '', payment_link: '', note: 'Advance payments are non-refundable once work has begun, unless agreed otherwise in writing.' },
 };
 const HINTS = {
   expansion: 'Official expansion of “CRDC”. Leave empty until it is final — the site then shows only the acronym.',
   descriptor: 'Shown beside the logo and in the footer.', email: 'Public contact address.', gstin: 'Shown on invoices if set.',
+  bank_details: 'Shown to clients when you request a commission or artwork payment. One item per line, e.g. account name, bank, account number, IFSC, UPI ID. You can still change it for each quotation.',
+  payment_link: 'Optional. Used as the default payment link. Do not use the Razorpay account that is registered for consultations only.',
+  email_alt: 'Second support email, printed with the phone number on every quotation, receipt and invoice.',
   hero_images: 'Images for the opening slideshow (paths or uploaded URLs).', selected_projects: 'Research project slugs.',
 };
 
@@ -50,6 +56,7 @@ function schemaFrom(sample, prefix = '') {
     if (isImg(k, v)) return { key, label, type: 'image', full: true, hint };
     if (k === 'body' || (typeof v === 'string' && /<\/?(p|ul|ol|h\d)\b/.test(v))) return { key, label, type: 'richtext', hint };
     if (k === 'updated') return { key, label: 'Last updated', type: 'date' };
+    if (k === 'bank_details') return { key, label: 'Bank / UPI details', type: 'textarea', full: true, rows: 6, hint };
     if (typeof v === 'string' && v.length > 90) return { key, label, type: 'textarea', full: true, rows: Math.min(8, Math.ceil(v.length / 110) + 1), hint };
     if (v && typeof v === 'object') return { section: label };
     return { key, label, hint, full: k === 'title' || k === 'tagline' };

@@ -142,9 +142,9 @@ async function commissions() {
         ['Enquiry', 'Describe the work, its place, its size and your timeline. Share references.'],
         ['Conversation', 'We discuss the idea, materials and feasibility — online or in person.'],
         ['Quotation', 'You receive a written quotation in your account: materials, labour, research, delivery.'],
-        ['Deposit', 'Accept the quotation and pay the deposit securely online to begin.'],
-        ['Making', 'Progress is shared at agreed stages. Material work takes the time it needs.'],
-        ['Delivery', 'Balance payment, certificate of authenticity, crating and delivery.'],
+        ['Advance', 'Accept the quotation. Pay the advance using the payment details in your account, then upload the receipt. Work begins once the studio confirms it.'],
+        ['Making', 'Follow the work in your account: progress updates with photos, then the drying and waiting period.'],
+        ['Delivery', 'Balance payment, certificate of authenticity, packing, out for delivery and delivered.'],
       ])}
       <p class="notice mt-2"><strong>Pricing.</strong> Commissioned works are priced individually by the artist after evaluating each project. No price is calculated automatically.</p>
     </div></section>
@@ -188,7 +188,7 @@ async function materials() {
         ['Specify', 'Use the form below to describe the material, surface, colour and quantity.'],
         ['Evaluate', 'The laboratory reviews feasibility and may ask questions or for samples.'],
         ['Quotation', 'Priced by materials, labour, research time, quantity, complexity and delivery.'],
-        ['Approve & pay', 'Approve the quotation in your account and pay securely online.'],
+        ['Approve & pay', 'Approve the quotation in your account, pay using the details provided and upload the receipt.'],
         ['Develop & test', 'The material is developed, tested and documented.'],
         ['Deliver', 'Delivered with preparation and application notes.'],
       ])}

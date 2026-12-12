@@ -9,14 +9,14 @@ import { $, $$, esc, url, qs, money, fmtDate, fmtDateTime, fmtTime, userTimeZone
 import { supabase, must, invoke, availableDates, availableSlots, uploadFiles, signedUrl, bookingSettings } from './database.js';
 import { isConfigured, CONFIG } from './config.js';
 import { requireUser, currentProfile, signOut } from './session.js';
-import { pay } from './payment.js';
+import { stepper, paymentSummary, paymentDetailsHTML, support, supportHTML, isMade, STAGE_LABEL, PART_LABEL } from './fulfil.js';
 
 const view = () => $('[data-view]');
 let db; let user; let profile; let tz;
 
 const NAV = [
   ['customer-dashboard', 'dashboard.html', 'Overview'], ['customer-bookings', 'bookings.html', 'Bookings'], ['customer-orders', 'orders.html', 'Orders'],
-  ['customer-requests', 'requests.html', 'Commissions & quotes'], ['customer-profile', 'profile.html', 'Profile & documents'],
+  ['customer-requests', 'requests.html', 'Commissions & purchases'], ['customer-profile', 'profile.html', 'Profile & documents'],
 ];
 function layout(page, title, inner) {
   view().innerHTML = `<section class="portal-wrap is-ivory"><div class="wrap portal-grid">
@@ -176,14 +176,49 @@ async function orders() {
 /* ------------------------------------------------------------ requests -- */
 const KIND = { commission: 'Commission', material: 'Custom material', collaboration: 'Collaboration', research_submission: 'Research submission', fellowship: 'Fellowship', enquiry: 'Enquiry', artwork_enquiry: 'Artwork enquiry', interview: 'Interview' };
 async function requests() {
-  layout('customer-requests', 'Commissions, materials & quotations', '<p class="muted">Loading…</p>');
+  layout('customer-requests', 'Commissions, purchases & quotations', '<p class="muted">Loading…</p>');
   await db.rpc('claim_requests');
-  const [reqs, quotes] = await Promise.all([db.from('requests').select('*').order('created_at', { ascending: false }), db.from('quotes').select('*').order('created_at', { ascending: false })]);
-  const qs_ = must(quotes);
-  const rows = must(reqs);
-  const quoteCard = (q) => {
-    const balance = q.total_paise - (q.status === 'deposit_paid' ? q.deposit_paise : 0);
-    const due = q.status === 'accepted' ? (q.deposit_paise > 0 ? q.deposit_paise : q.total_paise) : q.status === 'deposit_paid' ? balance : 0;
+  const [reqs, quotes, pays, ups, sup] = await Promise.all([
+    db.from('requests').select('*').order('created_at', { ascending: false }),
+    db.from('quotes').select('*').order('created_at', { ascending: false }),
+    db.from('quote_payments').select('*').order('created_at'),
+    db.from('request_updates').select('*').order('created_at', { ascending: false }),
+    support(),
+  ]);
+  const qs_ = must(quotes); const rows = must(reqs); const receipts = must(pays); const updates = must(ups);
+  const ACTIVE = ['accepted', 'deposit_paid', 'paid'];
+
+  const receiptList = (q) => {
+    const list = receipts.filter((p) => p.quote_id === q.id);
+    if (!list.length) return '';
+    return `<h4 class="h5 mt-2">Your receipts</h4><table class="data small"><tbody>${list.map((p) => `<tr>
+      <td>${esc(fmtDate(p.created_at, { dateStyle: 'medium' }))}<div class="muted">${esc(PART_LABEL[p.part] || p.part)}${p.reference ? ' · Ref ' + esc(p.reference) : ''}</div></td>
+      <td>${p.file?.path ? `<button class="link" data-file="${esc(p.file.path)}">View</button>` : ''}</td>
+      <td class="right">${money(p.amount_paise, q.currency)}</td>
+      <td class="right">${statusBadge(p.status === 'submitted' ? 'under review' : p.status)}${p.status === 'rejected' && p.admin_note ? `<div class="muted">${esc(p.admin_note)}</div>` : ''}</td></tr>`).join('')}</tbody></table>`;
+  };
+  const receiptForm = (q, sum) => `<form class="form receipt-form mt-2" data-receipt="${q.id}" data-part="${esc(sum.part)}" novalidate>
+    <h4 class="h5 mb-0">Upload your payment receipt</h4>
+    <div class="form-grid">
+      <div class="field"><label for="ra-${q.id}">Amount paid (₹)</label><input id="ra-${q.id}" name="amount" type="number" min="1" step="0.01" required value="${sum.requested ? sum.requested / 100 : ''}"></div>
+      <div class="field"><label for="rr-${q.id}">Transaction / UTR number</label><input id="rr-${q.id}" name="reference" maxlength="120" autocomplete="off"></div>
+      <div class="field full"><label for="rf-${q.id}">Receipt (screenshot or PDF)</label><input id="rf-${q.id}" name="file" type="file" accept="image/*,application/pdf" required></div>
+      <div class="field full"><label for="rn-${q.id}">Note (optional)</label><input id="rn-${q.id}" name="note" maxlength="1000"></div>
+    </div>
+    <button class="btn small" type="submit">Send receipt</button></form>`;
+
+  const fulfilment = (q, r) => {
+    const sum = paymentSummary(q, receipts);
+    const open = q.payment_requested_at && q.status !== 'paid' && sum.requested > 0;
+    return `${r.stage ? stepper(r.kind, r.stage) : ''}
+      <p><a class="link-arrow small" href="${url('customer/quotation.html?id=' + q.id)}">Download quotation &amp; payment request (PDF) ${icon.arrow}</a></p>
+      ${open ? paymentDetailsHTML(q, sum) + (sum.pending ? notice('info', 'Receipt received. ', 'The studio is checking your payment. You will be notified when it is confirmed.') : receiptForm(q, sum))
+        : q.status === 'accepted' && !q.payment_requested_at ? notice('info', 'Thank you for accepting. ', 'The studio is preparing the payment details. You will be notified here when they are ready.') : ''}
+      <dl class="specs small mt-1"><dt>Paid so far</dt><dd>${money(sum.confirmed, q.currency)}</dd><dt>Balance</dt><dd>${sum.balance ? money(sum.balance, q.currency) : 'Nothing due'}</dd></dl>
+      ${receiptList(q)}`;
+  };
+
+  const quoteCard = (q, r) => {
     const expired = q.valid_until && new Date(q.valid_until + 'T23:59:59') < new Date() && q.status === 'sent';
     return `<div class="quote">
       <div class="flex between"><div><p class="eyebrow mb-0">Quotation ${esc(q.number)}</p><strong>${esc(q.title || '')}</strong></div>${statusBadge(expired ? 'expired' : q.status)}</div>
@@ -191,40 +226,108 @@ async function requests() {
       <table class="data small"><tbody>${(q.items || []).map((i) => `<tr><td>${esc(i.label)}${i.category ? ` <span class="muted">· ${esc(i.category)}</span>` : ''}</td><td class="right">${money(i.amount_paise, q.currency)}</td></tr>`).join('')}
         ${q.discount_paise ? `<tr><td>Discount</td><td class="right">− ${money(q.discount_paise, q.currency)}</td></tr>` : ''}
         <tr><td><strong>Total</strong></td><td class="right"><strong>${money(q.total_paise, q.currency)}</strong></td></tr>
-        ${q.deposit_paise ? `<tr><td>Deposit to begin</td><td class="right">${money(q.deposit_paise, q.currency)}</td></tr>` : ''}</tbody></table>
-      ${q.valid_until ? `<p class="small muted">Valid until ${esc(fmtDate(q.valid_until))}</p>` : ''}
+        ${q.deposit_paise ? `<tr><td>Advance to begin</td><td class="right">${money(q.deposit_paise, q.currency)}</td></tr>` : ''}</tbody></table>
+      ${q.valid_until && q.status === 'sent' ? `<p class="small muted">Valid until ${esc(fmtDate(q.valid_until))}</p>` : ''}
       <div class="flex mt-1" data-q="${q.id}">
-        ${q.status === 'sent' && !expired ? `<button class="btn small" data-accept>Accept quotation</button><button class="btn small ghost" data-decline>Decline</button>` : ''}
-        ${due > 0 ? `<p class="small muted">Amount due: ${money(due, q.currency)}. Commissions are not paid online. The studio will contact you with payment details.</p>` : ''}
-      </div><div data-qs="${q.id}" aria-live="polite"></div></div>`;
+        ${q.status === 'sent' && !expired ? `<button class="btn small" data-accept>Accept quotation</button><button class="btn small ghost" data-decline>Decline</button>
+          <a class="btn small ghost" href="${url('customer/quotation.html?id=' + q.id)}">View as PDF</a>` : ''}
+      </div>
+      ${ACTIVE.includes(q.status) ? fulfilment(q, r) : ''}
+      <div data-qs="${q.id}" aria-live="polite"></div></div>`;
   };
-  pane().innerHTML = rows.length ? rows.map((r) => `<article class="booking-card">
-    <div class="flex between"><div><p class="eyebrow mb-0">${esc(KIND[r.kind] || r.kind)} · ${esc(r.code)} · ${esc(fmtDate(r.created_at, { dateStyle: 'medium' }))}</p><h3>${esc(r.subject || KIND[r.kind])}</h3></div>${statusBadge(r.status)}</div>
+
+  const updatesFeed = (r) => {
+    const list = updates.filter((u) => u.request_id === r.id);
+    if (!isMade(r.kind) || !list.length) return '';
+    return `<div class="progress-feed"><h4 class="h5">Progress updates</h4>${list.map((u) => `<article class="progress-item">
+      <p class="eyebrow mb-0">${esc(fmtDate(u.created_at, { dateStyle: 'medium', timeStyle: 'short' }))}${u.stage ? ' · ' + esc(STAGE_LABEL[u.stage] || u.stage) : ''}</p>
+      ${u.title ? `<strong>${esc(u.title)}</strong>` : ''}${u.body ? `<p class="small">${esc(u.body).replace(/\n/g, '<br>')}</p>` : ''}
+      ${(u.images || []).length ? `<div class="progress-images">${u.images.map((im) => `<button type="button" class="progress-thumb" data-file="${esc(im.path)}"><img alt="${esc(im.name || 'Progress photo')}" data-signed="${esc(im.path)}"></button>`).join('')}</div>` : ''}
+    </article>`).join('')}</div>`;
+  };
+
+  pane().innerHTML = (rows.length ? rows.map((r) => `<article class="booking-card">
+    <div class="flex between"><div><p class="eyebrow mb-0">${esc(KIND[r.kind] || r.kind)} · ${esc(r.code)} · ${esc(fmtDate(r.created_at, { dateStyle: 'medium' }))}</p><h3>${esc(r.subject || KIND[r.kind])}</h3></div>${statusBadge(r.stage ? STAGE_LABEL[r.stage] : r.status)}</div>
     <details class="small"><summary>Your submission</summary><dl class="specs mt-1">${Object.entries(r.data || {}).filter(([, v]) => v !== '' && v != null && !(Array.isArray(v) && !v.length)).map(([k, v]) => `<dt>${esc(statusLabel(k))}</dt><dd>${esc(Array.isArray(v) ? v.join(', ') : v)}</dd>`).join('')}
       ${(r.attachments || []).length ? `<dt>Files</dt><dd>${r.attachments.map((a) => `<button class="link" data-file="${esc(a.path)}">${esc(a.name)}</button>`).join(', ')}</dd>` : ''}</dl></details>
-    ${qs_.filter((q) => q.request_id === r.id).map(quoteCard).join('') || (['new', 'reviewing'].includes(r.status) ? '<p class="small muted mt-1">Under review. Any quotation will appear here and be emailed to you.</p>' : '')}
-  </article>`).join('') : empty('No requests yet.', `<a href="${url('commissions.html')}">Request a commission</a> · <a href="${url('materials.html')}">Custom materials</a>`);
+    ${qs_.filter((q) => q.request_id === r.id).map((q) => quoteCard(q, r)).join('') || (['new', 'reviewing'].includes(r.status) ? '<p class="small muted mt-1">Under review. Any quotation will appear here and be emailed to you.</p>' : '')}
+    ${updatesFeed(r)}
+  </article>`).join('') : empty('No requests yet.', `<a href="${url('commissions.html')}">Request a commission</a> · <a href="${url('artworks.html')}">Enquire about an artwork</a>`)) + supportHTML(sup);
+
+  // Progress photos live in the private bucket: load short-lived links
+  $$('img[data-signed]', pane()).forEach(async (img) => { try { img.src = await signedUrl(img.dataset.signed); } catch { img.closest('button')?.remove(); } });
 
   pane().onclick = async (e) => {
     const f = e.target.closest('[data-file]'); if (f) { try { open(await signedUrl(f.dataset.file), '_blank', 'noopener'); } catch (err) { showError(err); } return; }
     const box = e.target.closest('[data-q]'); if (!box) return;
-    const id = box.dataset.q; const st = $(`[data-qs="${id}"]`);
+    const id = box.dataset.q;
     const btn = e.target.closest('button'); if (!btn) return;
     try {
       if (btn.matches('[data-accept],[data-decline]')) {
         const accept = btn.matches('[data-accept]');
-        if (!(await confirmDialog(accept ? 'Accept this quotation?' : 'Decline this quotation?', accept ? 'The studio will then contact you with payment details to begin.' : 'CRDC will be notified. You can still write to us to discuss it.', accept ? 'Accept' : 'Decline'))) return;
-        setBusy(btn, true); must(await db.rpc('respond_quote', { p_quote: id, p_accept: accept })); requests(); return;
+        if (!(await confirmDialog(accept ? 'Accept this quotation?' : 'Decline this quotation?', accept ? 'The studio will then add the payment details to your account.' : 'CRDC will be notified. You can still write to us to discuss it.', accept ? 'Accept' : 'Decline'))) return;
+        setBusy(btn, true); must(await db.rpc('respond_quote', { p_quote: id, p_accept: accept })); requests();
       }
-      if (btn.matches('[data-payq]')) {
-        setBusy(btn, true, 'Starting payment…');
-        const r = await pay({ purpose: 'quote', quote_id: id }, { onStatus: (m) => { st.innerHTML = `<p class="small muted">${esc(m)}</p>`; } });
-        if (r.status === 'paid') { toast('Payment confirmed. Thank you.', 'success'); requests(); }
-        else st.innerHTML = r.status === 'pending' ? notice('info', 'Processing. ', 'Your bank has not confirmed the payment yet. You will receive an email when it does.') : notice('error', 'Not confirmed. ', 'Payment could not be confirmed; any amount charged will be refunded.');
-        setBusy(btn, false);
-      }
-    } catch (err) { setBusy(btn, false); if (err.cancelled) st.innerHTML = notice('info', 'Payment not completed. ', err.message); else showError(err, st); }
+    } catch (err) { setBusy(btn, false); showError(err, $(`[data-qs="${id}"]`)); }
   };
+  pane().onsubmit = async (e) => {
+    const form = e.target.closest('[data-receipt]'); if (!form) return;
+    e.preventDefault();
+    const qid = form.dataset.receipt; const st = $(`[data-qs="${qid}"]`); const btn = $('button[type=submit]', form);
+    if (!validate(form)) return;
+    try {
+      setBusy(btn, true, 'Uploading…');
+      const [up] = await uploadFiles([form.file.files[0]]);
+      must(await db.from('quote_payments').insert({
+        quote_id: qid, user_id: user.id, part: form.dataset.part, amount_paise: Math.round(Number(form.amount.value) * 100),
+        reference: form.reference.value.trim() || null, note: form.note.value.trim() || null, file: up,
+      }));
+      toast('Receipt sent. The studio will check it and confirm.', 'success', 7000);
+      requests();
+    } catch (err) { setBusy(btn, false); showError(err, st); }
+  };
+}
+
+/* ----------------------------------------------- quotation / bill (PDF) -- */
+async function quotation() {
+  const q = must(await db.from('quotes').select('*').eq('id', qs('id')).maybeSingle());
+  if (!q) { layout('', 'Quotation', empty('Quotation not found.')); return; }
+  const [r, receipts, site, sup, pd] = await Promise.all([
+    db.from('requests').select('*').eq('id', q.request_id).maybeSingle().then(must),
+    db.from('quote_payments').select('*').eq('quote_id', q.id).eq('status', 'confirmed').order('created_at').then(must),
+    import('./database.js').then((m) => m.getSetting('site')), support(),
+    import('./database.js').then((m) => m.getSetting('payment_details')),
+  ]);
+  const sum = paymentSummary(q, receipts);
+  const heading = q.status === 'paid' ? 'Bill — paid in full' : sum.confirmed > 0 ? 'Bill & balance request' : q.status === 'sent' ? 'Quotation' : 'Quotation & advance request';
+  document.title = `${heading} ${q.number} — CRDC`;
+  const showRequest = q.payment_requested_at && q.status !== 'paid' && sum.requested > 0;
+  view().innerHTML = `<section class="invoice-page"><div class="invoice">
+    <div class="flex between"><img src="${url('assets/logo/crdc-wordmark-midnight.svg')}" alt="CRDC" class="inv-logo"><div class="right"><p class="eyebrow mb-0">${esc(heading)}</p><h1>${esc(q.number)}</h1><p class="small">${esc(fmtDate(new Date()))}</p></div></div>
+    <div class="split top mt-2">
+      <div><p class="eyebrow">For</p><p>${esc(r?.name || '')}<br>${esc(r?.email || '')}${r?.phone ? '<br>' + esc(r.phone) : ''}</p>
+        <p class="small muted">${esc(KIND[r?.kind] || '')} ${esc(r?.code || '')}${r?.subject ? ' · ' + esc(r.subject) : ''}</p></div>
+      <div><p class="eyebrow">From</p><p>${esc(site.name)}${site.expansion ? ' — ' + esc(site.expansion) : ''}<br>${esc(site.address || '')}${site.gstin ? '<br>GSTIN ' + esc(site.gstin) : ''}<br>${esc(sup.phone)}<br>${sup.emails.map(esc).join('<br>')}</p></div>
+    </div>
+    ${q.title ? `<h2 class="h4 mt-2">${esc(q.title)}</h2>` : ''}${q.message ? `<p class="small">${esc(q.message)}</p>` : ''}
+    <table class="data mt-1"><thead><tr><th>Description</th><th class="right">Amount</th></tr></thead><tbody>
+      ${(q.items || []).map((i) => `<tr><td>${esc(i.label)}${i.qty && i.qty !== 1 ? ` <span class="muted">× ${esc(i.qty)}</span>` : ''}</td><td class="right">${money(i.amount_paise, q.currency)}</td></tr>`).join('')}
+      ${q.discount_paise ? `<tr><td>Discount</td><td class="right">− ${money(q.discount_paise, q.currency)}</td></tr>` : ''}
+      <tr><td><strong>Total</strong></td><td class="right"><strong>${money(q.total_paise, q.currency)}</strong></td></tr>
+      ${q.deposit_paise ? `<tr><td>Advance to begin</td><td class="right">${money(q.deposit_paise, q.currency)}</td></tr>` : ''}
+      ${receipts.map((p) => `<tr><td>Received ${esc(fmtDate(p.created_at, { dateStyle: 'medium' }))} · ${esc(PART_LABEL[p.part] || p.part)}${p.reference ? ' · Ref ' + esc(p.reference) : ''}</td><td class="right">− ${money(p.amount_paise, q.currency)}</td></tr>`).join('')}
+      <tr><td><strong>Balance</strong></td><td class="right"><strong>${money(sum.balance, q.currency)}</strong></td></tr></tbody></table>
+    ${showRequest ? `<div class="pay-box mt-2"><p class="eyebrow mb-0">${esc(PART_LABEL[sum.part])} requested</p><p class="pay-amount">${money(sum.requested, q.currency)}</p>
+      ${q.payment_link ? `<p class="small">Payment link: <a href="${esc(q.payment_link)}">${esc(q.payment_link)}</a></p>` : ''}
+      ${q.bank_details ? `<pre class="bank">${esc(q.bank_details)}</pre>` : ''}${q.payment_note ? `<p class="small">${esc(q.payment_note)}</p>` : ''}
+      <p class="small mb-0">Please write <strong>${esc(q.number)}</strong> as the payment reference, then upload the receipt in your CRDC account (Commissions &amp; quotes).</p></div>` : ''}
+    ${q.valid_until && q.status === 'sent' ? `<p class="small muted mt-1">This quotation is valid until ${esc(fmtDate(q.valid_until))}.</p>` : ''}
+    ${pd.note ? `<p class="small muted mt-1">${esc(pd.note)}</p>` : ''}
+    ${supportHTML(sup)}
+    <p class="small muted mt-1">Commissions and artworks are paid directly to the studio, not through the website. This is a computer-generated document.</p>
+    <div class="flex mt-2 no-print"><button class="btn" onclick="print()">Download PDF</button><a class="btn ghost" href="${url('customer/requests.html')}">Back to account</a></div>
+    <p class="small muted no-print">On a phone, choose “Save as PDF” as the printer.</p>
+  </div></section>`;
 }
 
 /* ------------------------------------------------------------- profile -- */
@@ -304,10 +407,12 @@ async function invoice() {
   </div></section>`;
   const { getSetting } = await import('./database.js');
   const site = await getSetting('site');
-  $('[data-from]').innerHTML = `${esc(site.name)}${site.expansion ? ' — ' + esc(site.expansion) : ''}<br>${esc(site.address)}<br>${esc(site.email)}${site.gstin ? '<br>GSTIN ' + esc(site.gstin) : ''}`;
+  const sup = await support();
+  $('[data-from]').innerHTML = `${esc(site.name)}${site.expansion ? ' — ' + esc(site.expansion) : ''}<br>${esc(site.address)}${site.gstin ? '<br>GSTIN ' + esc(site.gstin) : ''}<br>${esc(sup.phone)}<br>${sup.emails.map(esc).join('<br>')}`;
+  $('.invoice .no-print').insertAdjacentHTML('beforebegin', supportHTML(sup));
 }
 
-const PAGES = { 'customer-dashboard': dashboard, 'customer-bookings': bookings, 'customer-orders': orders, 'customer-requests': requests, 'customer-profile': profilePage, 'customer-invoice': invoice };
+const PAGES = { 'customer-dashboard': dashboard, 'customer-bookings': bookings, 'customer-orders': orders, 'customer-requests': requests, 'customer-profile': profilePage, 'customer-invoice': invoice, 'customer-quotation': quotation };
 export async function render(page) {
   if (!isConfigured()) {
     view().innerHTML = `<section class="portal-wrap is-ivory"><div class="wrap wrap-narrow"><h1>My CRDC</h1>${configNotice('Customer accounts — bookings, orders, quotations, invoices and documents —')}

@@ -46,6 +46,27 @@ dialog.modal.wide { width: min(640px, 94vw); }
 .invoice h1 { font-size: 1.6rem; margin: .2rem 0; }
 .inv-logo { width: 150px; }
 
+
+/* Commission & artwork fulfilment */
+.stage-track { list-style: none; display: flex; flex-wrap: wrap; gap: .4rem 0; padding: 0; margin: 1.2rem 0; counter-reset: st; }
+.stage-track li { flex: 1 1 7.5rem; min-width: 7.5rem; border-top: 3px solid var(--line); padding: .5rem .6rem 0 0; font: 500 .66rem/1.25 var(--f-sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); counter-increment: st; }
+.stage-track li::before { content: counter(st) ' '; color: inherit; opacity: .6; }
+.stage-track li.is-done { border-color: var(--gold); color: var(--fg); }
+.stage-track li.is-current { border-color: var(--ultramarine, #2c3e8f); color: var(--fg); font-weight: 700; }
+.pay-box { border: 1px solid var(--gold); background: rgba(255, 255, 255, .5); padding: 1rem 1.2rem; margin: 1rem 0; }
+.pay-amount { font: 600 1.6rem/1.2 var(--f-serif); margin: .2rem 0 .6rem; }
+pre.bank { font: 400 .92rem/1.5 var(--f-sans); white-space: pre-wrap; background: rgba(13, 21, 48, .04); padding: .6rem .8rem; margin: .3rem 0 .8rem; }
+.receipt-form { border-top: 1px dashed var(--line); padding-top: 1rem; }
+.support-box { border-top: 1px solid var(--line); margin-top: 1.6rem; padding-top: .8rem; }
+.progress-feed { border-top: 1px dashed var(--line); margin-top: 1.4rem; padding-top: 1rem; }
+.progress-item { padding: .8rem 0; border-bottom: 1px solid var(--line); }
+.progress-item:last-child { border-bottom: 0; }
+.progress-item strong { display: block; margin-top: .2rem; }
+.progress-images { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
+.progress-thumb { padding: 0; border: 1px solid var(--line); background: none; cursor: zoom-in; width: 110px; height: 110px; }
+.progress-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+@media print { .pay-box { border-color: #999; } .support-box { break-inside: avoid; } }
+
 @media (max-width: 900px) {
   .portal-grid { grid-template-columns: minmax(0, 1fr); }
   .portal-nav { position: static; }

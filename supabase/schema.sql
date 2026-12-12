@@ -993,3 +993,202 @@ begin
               using (bucket_id = 'uploads' and ((storage.foldername(name))[1] = auth.uid()::text or public.has_perm('requests') or public.has_perm('bookings')))$p$;
   end if;
 end $$;
+
+-- ================================================ OFFLINE PAYMENT & TRACKING =
+-- Commissions and artwork purchases are never paid through the website's
+-- payment gateway. After the client accepts a quotation, staff add payment
+-- instructions (a payment link and/or bank details). The client pays outside
+-- the website, uploads the receipt, and staff check and confirm it. The work
+-- then moves through stages that the client follows from their account.
+alter table public.quotes add column if not exists payment_link text;
+alter table public.quotes add column if not exists bank_details text;
+alter table public.quotes add column if not exists payment_note text;
+alter table public.quotes add column if not exists payment_part text check (payment_part in ('advance', 'balance', 'full'));
+alter table public.quotes add column if not exists payment_requested_at timestamptz;
+
+alter table public.requests add column if not exists stage text check (stage in
+  ('accepted', 'payment_requested', 'payment_review', 'payment_confirmed', 'in_progress', 'drying', 'packaging', 'out_for_delivery', 'delivered'));
+alter table public.requests add column if not exists stage_changed_at timestamptz;
+
+-- Receipts uploaded by the client
+create table if not exists public.quote_payments (
+  id uuid primary key default gen_random_uuid(),
+  quote_id uuid not null references public.quotes(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  part text not null default 'advance' check (part in ('advance', 'balance', 'full')),
+  amount_paise integer not null check (amount_paise > 0),
+  reference text check (length(reference) <= 120),
+  note text check (length(note) <= 1000),
+  file jsonb not null default '{}'::jsonb,          -- {path, name, size, type}
+  status text not null default 'submitted' check (status in ('submitted', 'confirmed', 'rejected')),
+  admin_note text,
+  reviewed_by uuid references auth.users(id) on delete set null,
+  reviewed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists quote_payments_quote_idx on public.quote_payments (quote_id, created_at);
+
+-- Progress updates posted by staff (text and photos)
+create table if not exists public.request_updates (
+  id uuid primary key default gen_random_uuid(),
+  request_id uuid not null references public.requests(id) on delete cascade,
+  stage text,
+  title text check (length(title) <= 200),
+  body text check (length(body) <= 5000),
+  images jsonb not null default '[]'::jsonb,        -- [{path, name}] in the private uploads bucket
+  created_by uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists request_updates_req_idx on public.request_updates (request_id, created_at);
+
+create or replace function public.stage_label(s text) returns text language sql immutable as $$
+  select case s when 'accepted' then 'Quotation accepted' when 'payment_requested' then 'Payment requested'
+    when 'payment_review' then 'Receipt under review' when 'payment_confirmed' then 'Payment confirmed'
+    when 'in_progress' then 'Work in progress' when 'drying' then 'Drying & waiting period' when 'packaging' then 'Packaging'
+    when 'out_for_delivery' then 'Out for delivery' when 'delivered' then 'Delivered' else coalesce(s, '') end
+$$;
+
+-- Accepting a quotation opens the payment stage
+create or replace function public.respond_quote(p_quote uuid, p_accept boolean)
+returns public.quotes language plpgsql security definer set search_path = public as $$
+declare q public.quotes;
+begin
+  update public.quotes set status = case when p_accept then 'accepted' else 'declined' end, accepted_at = case when p_accept then now() end
+   where id = p_quote and user_id = auth.uid() and status = 'sent' returning * into q;
+  if not found then raise exception 'Quotation not available'; end if;
+  update public.requests set status = case when p_accept then 'accepted' else 'declined' end,
+         stage = case when p_accept then 'accepted' else stage end where id = q.request_id;
+  return q;
+end $$;
+
+-- Staff send payment instructions: tell the client
+create or replace function public.quotes_payment_requested() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.payment_requested_at is distinct from old.payment_requested_at and new.payment_requested_at is not null then
+    update public.requests set stage = 'payment_requested'
+     where id = new.request_id and coalesce(stage, 'accepted') in ('accepted', 'payment_review', 'payment_requested');
+    if new.user_id is not null then
+      insert into public.notifications (user_id, title, body, link) values (new.user_id, 'Payment details added',
+        new.number || ': ' || case new.payment_part when 'balance' then 'balance' when 'full' then 'full payment' else 'advance' end || ' payment details are ready in your account.', 'customer/requests.html');
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists quotes_payment_requested on public.quotes;
+create trigger quotes_payment_requested after update on public.quotes for each row execute function public.quotes_payment_requested();
+
+-- Client uploads a receipt
+create or replace function public.quote_payments_guard() returns trigger language plpgsql security definer set search_path = public as $$
+declare q public.quotes;
+begin
+  select * into q from public.quotes where id = new.quote_id;
+  if not found then raise exception 'Quotation not found'; end if;
+  if not public.has_perm('requests') then
+    if q.user_id is distinct from auth.uid() then raise exception 'Not your quotation'; end if;
+    if q.status not in ('accepted', 'deposit_paid') then raise exception 'This quotation is not awaiting payment'; end if;
+    if (select count(*) from public.quote_payments where user_id = auth.uid() and created_at > now() - interval '1 day') >= 10 then
+      raise exception 'Too many receipts today. Please contact us.';
+    end if;
+    new.user_id := auth.uid(); new.status := 'submitted'; new.admin_note := null; new.reviewed_by := null; new.reviewed_at := null;
+    if coalesce(new.file->>'path', '') !~ ('^' || auth.uid()::text || '/') then raise exception 'Please attach the payment receipt'; end if;
+  else
+    new.user_id := coalesce(new.user_id, q.user_id);
+  end if;
+  update public.requests set stage = 'payment_review'
+   where id = q.request_id and coalesce(stage, 'accepted') in ('accepted', 'payment_requested');
+  return new;
+end $$;
+drop trigger if exists quote_payments_guard on public.quote_payments;
+create trigger quote_payments_guard before insert on public.quote_payments for each row execute function public.quote_payments_guard();
+
+-- Staff confirm or reject a receipt
+create or replace function public.quote_payments_review() returns trigger language plpgsql security definer set search_path = public as $$
+declare q public.quotes; r public.requests; paid integer;
+begin
+  if new.status = old.status then return new; end if;
+  if old.status <> 'submitted' then raise exception 'This receipt has already been reviewed'; end if;
+  new.reviewed_by := auth.uid(); new.reviewed_at := now();
+  select * into q from public.quotes where id = new.quote_id;
+  select * into r from public.requests where id = q.request_id;
+  if new.status = 'confirmed' then
+    paid := coalesce((select sum(amount_paise) from public.quote_payments where quote_id = q.id and status = 'confirmed' and id <> new.id), 0) + new.amount_paise;
+    update public.quotes set status = case when paid >= total_paise then 'paid' when paid >= deposit_paise then 'deposit_paid' else status end where id = q.id;
+    if coalesce(r.stage, 'accepted') in ('accepted', 'payment_requested', 'payment_review') then
+      update public.requests set status = 'in_progress',
+             stage = case when r.kind = 'commission' then 'in_progress' else 'payment_confirmed' end where id = r.id;
+    end if;
+    insert into public.notifications (user_id, title, body, link) values (new.user_id, 'Payment confirmed',
+      'We have received ₹' || to_char(new.amount_paise / 100.0, 'FM99,99,99,990.00') || ' for ' || q.number || '. Thank you.', 'customer/requests.html');
+  elsif new.status = 'rejected' then
+    if r.stage = 'payment_review' and not exists (select 1 from public.quote_payments where quote_id = q.id and status = 'submitted' and id <> new.id) then
+      update public.requests set stage = 'payment_requested' where id = r.id;
+    end if;
+    insert into public.notifications (user_id, title, body, link) values (new.user_id, 'Receipt could not be confirmed',
+      coalesce(nullif(new.admin_note, ''), 'Please check the payment and upload the receipt again, or contact us.'), 'customer/requests.html');
+  end if;
+  return new;
+end $$;
+drop trigger if exists quote_payments_review on public.quote_payments;
+create trigger quote_payments_review before update on public.quote_payments for each row execute function public.quote_payments_review();
+
+-- Stage changes and progress updates notify the client
+create or replace function public.requests_stage_notify() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.stage is distinct from old.stage then
+    new.stage_changed_at := now();
+    if new.stage = 'delivered' then new.status := 'completed'; end if;
+    if new.user_id is not null and new.stage in ('in_progress', 'drying', 'packaging', 'out_for_delivery', 'delivered') then
+      insert into public.notifications (user_id, title, body, link)
+      values (new.user_id, public.stage_label(new.stage), new.code || ' · ' || coalesce(new.subject, ''), 'customer/requests.html');
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists requests_stage_notify on public.requests;
+create trigger requests_stage_notify before update on public.requests for each row execute function public.requests_stage_notify();
+
+create or replace function public.request_updates_notify() returns trigger language plpgsql security definer set search_path = public as $$
+declare r public.requests;
+begin
+  select * into r from public.requests where id = new.request_id;
+  new.created_by := auth.uid();
+  if new.stage is null then new.stage := r.stage; end if;
+  if r.user_id is not null then
+    insert into public.notifications (user_id, title, body, link)
+    values (r.user_id, 'New progress update', r.code || ': ' || coalesce(nullif(new.title, ''), 'the studio shared an update.'), 'customer/requests.html');
+  end if;
+  return new;
+end $$;
+drop trigger if exists request_updates_notify on public.request_updates;
+create trigger request_updates_notify before insert on public.request_updates for each row execute function public.request_updates_notify();
+
+alter table public.quote_payments enable row level security;
+alter table public.request_updates enable row level security;
+drop policy if exists quote_payments_read on public.quote_payments;
+drop policy if exists quote_payments_insert on public.quote_payments;
+drop policy if exists quote_payments_staff on public.quote_payments;
+create policy quote_payments_read on public.quote_payments for select using (user_id = auth.uid() or public.has_perm('requests'));
+create policy quote_payments_insert on public.quote_payments for insert to authenticated with check (user_id = auth.uid() or public.has_perm('requests'));
+create policy quote_payments_staff on public.quote_payments for update using (public.has_perm('requests')) with check (public.has_perm('requests'));
+drop policy if exists request_updates_read on public.request_updates;
+drop policy if exists request_updates_staff on public.request_updates;
+create policy request_updates_read on public.request_updates for select
+  using (public.has_perm('requests') or exists (select 1 from public.requests r where r.id = request_id and r.user_id = auth.uid()));
+create policy request_updates_staff on public.request_updates for all using (public.has_perm('requests')) with check (public.has_perm('requests'));
+grant select, insert, update on public.quote_payments to authenticated;
+grant select, insert, update, delete on public.request_updates to authenticated;
+grant all on public.quote_payments, public.request_updates to service_role;
+
+-- Staff may store progress photos in the client's private folder
+do $$
+begin
+  if exists (select 1 from information_schema.schemata where schema_name = 'storage') then
+    execute 'drop policy if exists uploads_insert_staff on storage.objects';
+    execute $p$create policy uploads_insert_staff on storage.objects for insert to authenticated
+              with check (bucket_id = 'uploads' and public.has_perm('requests'))$p$;
+  end if;
+end $$;
+
+-- Requests whose quotation was accepted before stages existed
+update public.requests r set stage = 'accepted'
+ where r.stage is null and exists (select 1 from public.quotes q where q.request_id = r.id and q.status = 'accepted');

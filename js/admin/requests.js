@@ -3,9 +3,14 @@
    general enquiries. Staff review each request and build a quotation by
    hand (materials, labour, research time, quantity, complexity, delivery…).
    Nothing is priced automatically. Sending emails the client, who accepts
-   and pays the deposit / balance from their account. */
-import { $, $$, esc, money, fmtDate, statusBadge, statusLabel, toast, showError, confirmDialog } from '../components.js';
-import { must, invoke } from '../database.js';
+   the quotation in their account. Commissions and artworks are then paid
+   outside the website: staff add a payment link and/or bank details, check
+   the receipt the client uploads, confirm it, and move the work through its
+   stages (with progress updates for commissions). */
+import { $, $$, esc, url, money, fmtDate, statusBadge, statusLabel, toast, showError, confirmDialog, dialog } from '../components.js';
+import { must, invoke, getSetting } from '../database.js';
+import { CONFIG } from '../config.js';
+import { STAGE_LABEL, stagesFor, isMade, paymentSummary, PART_LABEL } from '../fulfil.js';
 import { ctx, area } from './shell.js';
 import { table, panel, signedUrlSafe } from './ui.js';
 
@@ -28,7 +33,7 @@ function draw() {
     { label: 'Subject', html: (r) => esc(r.subject || '') },
     { label: 'From', html: (r) => `${esc(r.name)}<div class="small muted">${esc(r.email)}</div>` },
     { label: 'Quote', html: (r) => (r.quotes || []).map((q) => `${esc(q.number)} ${statusBadge(q.status)}`).join('<br>') || '—' },
-    { label: 'Status', html: (r) => statusBadge(r.status) },
+    { label: 'Status', html: (r) => statusBadge(r.stage ? STAGE_LABEL[r.stage] : r.status) },
   ], f, { empty: 'No requests in this view.' });
 }
 
@@ -69,10 +74,64 @@ function readQuote(box) {
   return { title: $('[data-q-title]', box).value.trim(), items, discount_paise: disc, deposit_paise: dep, valid_until: $('[data-q-valid]', box).value || null, message: $('[data-q-msg]', box).value.trim() };
 }
 
+/* ------------------------------------------- payment, receipts, stages -- */
+function fulfilmentHTML(r, q, receipts, updates, defaults) {
+  const sum = paymentSummary(q, receipts);
+  const mine = receipts.filter((p) => p.quote_id === q.id);
+  const stages = stagesFor(r.kind);
+  const nextPart = sum.confirmed > 0 && sum.confirmed >= q.deposit_paise ? 'balance' : q.deposit_paise > 0 ? 'advance' : 'full';
+  return `<section class="fulfil" data-fq="${q.id}">
+    <hr class="matra"><h3 class="mb-0">Payment &amp; progress — ${esc(q.number)}</h3>
+    <p class="small muted">Total ${money(q.total_paise)} · advance ${money(q.deposit_paise)} · confirmed ${money(sum.confirmed)} · balance ${money(sum.balance)}
+      · <a href="${url('customer/quotation.html?id=' + q.id)}" target="_blank">Quotation / bill PDF ↗</a></p>
+    ${!r.user_id ? '<p class="notice small">This client has no account yet. Ask them to sign up with ' + esc(r.email) + ' so they can see the payment details, upload receipts and follow progress.</p>' : ''}
+
+    <h4 class="h5 mt-2">1. Payment details for the client</h4>
+    ${q.payment_requested_at ? `<p class="small muted">Last sent ${esc(fmtDate(q.payment_requested_at, { dateStyle: 'medium', timeStyle: 'short' }))} (${esc(PART_LABEL[q.payment_part] || '')}).</p>` : ''}
+    <div class="form-grid">
+      <div class="field"><label>Requesting</label><select data-pd-part>${['advance', 'balance', 'full'].map((p) => `<option value="${p}" ${p === nextPart ? 'selected' : ''}>${PART_LABEL[p]}</option>`).join('')}</select></div>
+      <div class="field"><label>Payment link (optional)</label><input data-pd-link type="url" value="${esc(q.payment_link || defaults.payment_link || '')}" placeholder="https://…"></div>
+      <div class="field full"><label>Bank / UPI details</label><textarea rows="5" data-pd-bank placeholder="Account name&#10;Bank&#10;Account number&#10;IFSC&#10;UPI ID">${esc(q.bank_details || defaults.bank_details || '')}</textarea></div>
+      <div class="field full"><label>Note to the client (optional)</label><input data-pd-note value="${esc(q.payment_note || '')}"></div>
+    </div>
+    <p class="small muted">Do not use the Razorpay consultation account's payment links here: that account is registered for consultations only.</p>
+    <button type="button" class="btn small" data-pd-send ${q.status === 'paid' ? 'disabled' : ''}>Send payment details</button>
+
+    <h4 class="h5 mt-2">2. Receipts from the client</h4>
+    ${mine.length ? `<table class="data small"><tbody>${mine.map((p) => `<tr>
+      <td>${esc(fmtDate(p.created_at, { dateStyle: 'medium', timeStyle: 'short' }))}<div class="muted">${esc(PART_LABEL[p.part])}${p.reference ? ' · Ref ' + esc(p.reference) : ''}${p.note ? ' · ' + esc(p.note) : ''}</div></td>
+      <td>${p.file?.path ? `<button type="button" class="link" data-file="${esc(p.file.path)}">View receipt</button>` : ''}</td>
+      <td class="right">${money(p.amount_paise)}</td>
+      <td class="right">${p.status === 'submitted' ? `<button type="button" class="btn small" data-rc-ok="${p.id}">Confirm</button> <button type="button" class="btn small ghost" data-rc-no="${p.id}">Reject</button>` : statusBadge(p.status)}${p.admin_note ? `<div class="muted">${esc(p.admin_note)}</div>` : ''}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="small muted">No receipts yet.</p>'}
+    <p class="small muted">Check the money has arrived in the bank before confirming. Confirming moves the work to the next stage and tells the client.</p>
+
+    <h4 class="h5 mt-2">3. Stage</h4>
+    <div class="flex"><select data-stage>${stages.map((st) => `<option value="${st}" ${st === r.stage ? 'selected' : ''}>${esc(STAGE_LABEL[st])}</option>`).join('')}</select>
+      <button type="button" class="btn small ghost" data-stage-save>Update stage</button></div>
+    ${r.stage_changed_at ? `<p class="small muted">Current: ${esc(STAGE_LABEL[r.stage] || '—')} since ${esc(fmtDate(r.stage_changed_at, { dateStyle: 'medium' }))}</p>` : ''}
+
+    ${isMade(r.kind) ? `<h4 class="h5 mt-2">4. Progress updates</h4>
+    <div class="form-grid">
+      <div class="field full"><label>Title</label><input data-up-title maxlength="200" placeholder="e.g. Underpainting finished"></div>
+      <div class="field full"><label>What has been done</label><textarea rows="3" data-up-body maxlength="5000"></textarea></div>
+      <div class="field full"><label>Photos (optional)</label><input type="file" accept="image/*" multiple data-up-files></div>
+    </div>
+    <button type="button" class="btn small" data-up-post ${r.user_id ? '' : 'disabled title="The client needs an account first"'}>Post update</button>
+    ${updates.length ? `<ul class="plain small mt-1">${updates.map((u) => `<li><strong>${esc(fmtDate(u.created_at, { dateStyle: 'medium' }))}</strong> · ${esc(STAGE_LABEL[u.stage] || '')} — ${esc(u.title || '')}${(u.images || []).length ? ` · ${u.images.map((im) => `<button type="button" class="link" data-file="${esc(im.path)}">photo</button>`).join(' ')}` : ''} <button type="button" class="link small" data-up-del="${u.id}">Delete</button></li>`).join('')}</ul>` : ''}` : ''}
+  </section>`;
+}
+
 async function open(id) {
   const r = must(await ctx.db.from('requests').select('*').eq('id', id).single());
   const quotes = must(await ctx.db.from('quotes').select('*').eq('request_id', id).order('created_at'));
   const editable = quotes.find((q) => q.status === 'draft');
+  const active = [...quotes].reverse().find((q) => ['accepted', 'deposit_paid', 'paid'].includes(q.status));
+  const [receipts, updates, defaults] = active ? await Promise.all([
+    ctx.db.from('quote_payments').select('*').eq('quote_id', active.id).order('created_at').then(must),
+    ctx.db.from('request_updates').select('*').eq('request_id', id).order('created_at', { ascending: false }).then(must),
+    getSetting('payment_details'),
+  ]) : [[], [], {}];
   const canQuote = ctx.can('pricing') && ['commission', 'material', 'collaboration', 'artwork_enquiry', 'enquiry'].includes(r.kind);
   const d = panel({
     title: `${statusLabel(r.kind)} — ${r.code}`,
@@ -84,6 +143,7 @@ async function open(id) {
         <div class="field full"><label>Internal notes</label><textarea rows="3" data-r-notes>${esc(r.admin_notes || '')}</textarea></div></div>
       ${quotes.filter((q) => q.status !== 'draft').map((q) => `<div class="quote"><strong>${esc(q.number)}</strong> ${statusBadge(q.status)} · ${money(q.total_paise)}${q.deposit_paise ? ` (deposit ${money(q.deposit_paise)})` : ''} · sent ${esc(q.sent_at ? fmtDate(q.sent_at, { dateStyle: 'medium' }) : '—')}
         ${['sent'].includes(q.status) ? `<button type="button" class="link small" data-q-cancel="${q.id}">Withdraw</button>` : ''}</div>`).join('')}
+      ${active ? fulfilmentHTML(r, active, receipts, updates, defaults) : ''}
       ${canQuote ? `<hr class="matra">${editable ? quoteEditor(editable) : quotes.some((q) => ['sent', 'accepted', 'deposit_paid'].includes(q.status)) ? '<button type="button" class="btn small ghost" data-new-quote>Create a revised quotation</button>' : quoteEditor({})}` : ''}`,
     saveLabel: 'Save',
     extra: canQuote ? '<button type="button" class="btn small ghost" data-save-draft>Save quote draft</button><button type="button" class="btn small gold" data-send>Send quotation</button>' : '',
@@ -104,7 +164,7 @@ async function open(id) {
     if (qid) must(await ctx.db.from('quotes').update(row).eq('id', qid));
     else { qid = must(await ctx.db.from('quotes').insert({ ...row, status: 'draft' }).select('id').single()).id; box.dataset.qb = qid; }
     if (send) {
-      if (!(await confirmDialog('Send this quotation?', `It will be emailed to ${r.email}. The client can then accept it and pay online.`, 'Send'))) return;
+      if (!(await confirmDialog('Send this quotation?', `It will be emailed to ${r.email}. The client can then accept it in their account, and you add the payment details here.`, 'Send'))) return;
       must(await ctx.db.from('quotes').update({ status: 'sent' }).eq('id', qid));
       must(await ctx.db.from('requests').update({ status: 'quoted' }).eq('id', r.id));
       await invoke('notify', { type: 'quote', id: qid });
@@ -119,10 +179,65 @@ async function open(id) {
       if (e.target.closest('[data-new-quote]')) { e.target.closest('[data-new-quote]').outerHTML = quoteEditor({}); calc(qb()); }
       if (e.target.closest('[data-save-draft]')) await saveQuote(false);
       if (e.target.closest('[data-send]')) await saveQuote(true);
+      if (active) await fulfilmentClick(e, d, r, active);
       const qc = e.target.closest('[data-q-cancel]');
       if (qc && await confirmDialog('Withdraw quotation?', 'The client will no longer be able to accept it.', 'Withdraw')) { must(await ctx.db.from('quotes').update({ status: 'cancelled' }).eq('id', qc.dataset.qCancel)); toast('Withdrawn.'); d.close(); d.remove(); open(r.id); }
     } catch (err) { showError(err, $('[data-sp-status]', d)); }
   });
+}
+
+async function fulfilmentClick(e, d, r, q) {
+  const reopen = async () => { d.close(); d.remove(); await load(); draw(); open(r.id); };
+  if (e.target.closest('[data-pd-send]')) {
+    const link = $('[data-pd-link]', d).value.trim(); const bank = $('[data-pd-bank]', d).value.trim();
+    if (!link && !bank) throw new Error('Add a payment link or bank details');
+    if (link && !/^https:\/\//.test(link)) throw new Error('The payment link must start with https://');
+    if (/razorpay/i.test(link) && !(await confirmDialog('Razorpay link?', 'Your Razorpay account is registered for consultations only. Using it for artworks or commissions may break that agreement. Send anyway?', 'Send anyway'))) return;
+    if (!(await confirmDialog('Send payment details?', 'The client will see them in their account and can download the quotation and payment request as a PDF.', 'Send'))) return;
+    must(await ctx.db.from('quotes').update({ payment_link: link || null, bank_details: bank || null, payment_note: $('[data-pd-note]', d).value.trim() || null,
+      payment_part: $('[data-pd-part]', d).value, payment_requested_at: new Date().toISOString() }).eq('id', q.id));
+    toast('Payment details sent to the client.', 'success'); return reopen();
+  }
+  const ok = e.target.closest('[data-rc-ok]');
+  if (ok) {
+    if (!(await confirmDialog('Confirm this payment?', 'Only confirm once the money has arrived in your account. The client will be told it is confirmed.', 'Confirm payment'))) return;
+    must(await ctx.db.from('quote_payments').update({ status: 'confirmed' }).eq('id', ok.dataset.rcOk));
+    toast('Payment confirmed.', 'success'); return reopen();
+  }
+  const no = e.target.closest('[data-rc-no]');
+  if (no) {
+    const v = await dialog({ title: 'Reject this receipt?', body: '<div class="field"><label for="rj">Reason shown to the client</label><textarea id="rj" rows="3">The payment has not arrived in our account yet. Please check and upload the correct receipt.</textarea></div>',
+      actions: [{ label: 'Cancel', value: null, ghost: true }, { label: 'Reject', collect: (dd) => ({ note: $('#rj', dd).value.trim() }) }] });
+    if (!v) return;
+    must(await ctx.db.from('quote_payments').update({ status: 'rejected', admin_note: v.note || null }).eq('id', no.dataset.rcNo));
+    toast('Receipt rejected. The client has been told.'); return reopen();
+  }
+  if (e.target.closest('[data-stage-save]')) {
+    const st = $('[data-stage]', d).value;
+    if (st === r.stage) return;
+    must(await ctx.db.from('requests').update({ stage: st }).eq('id', r.id));
+    toast(`Stage updated: ${STAGE_LABEL[st]}`, 'success'); return reopen();
+  }
+  if (e.target.closest('[data-up-post]')) {
+    const title = $('[data-up-title]', d).value.trim(); const body = $('[data-up-body]', d).value.trim(); const files = [...$('[data-up-files]', d).files];
+    if (!title && !body && !files.length) throw new Error('Write something or add a photo');
+    const btn = e.target.closest('[data-up-post]'); btn.disabled = true; btn.textContent = 'Posting…';
+    try {
+      const images = [];
+      for (const f of files) {
+        if (f.size > CONFIG.MAX_UPLOAD_MB * 1048576) throw new Error(`${f.name} is larger than ${CONFIG.MAX_UPLOAD_MB} MB`);
+        const path = `${r.user_id}/progress/${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}-${f.name.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(-60)}`;
+        must(await ctx.db.storage.from(CONFIG.UPLOADS_BUCKET).upload(path, f, { contentType: f.type, upsert: false }));
+        images.push({ path, name: f.name });
+      }
+      must(await ctx.db.from('request_updates').insert({ request_id: r.id, title: title || null, body: body || null, images }));
+    } finally { btn.disabled = false; btn.textContent = 'Post update'; }
+    toast('Update posted. The client has been notified.', 'success'); return reopen();
+  }
+  const del = e.target.closest('[data-up-del]');
+  if (del && await confirmDialog('Delete this update?', 'The client will no longer see it.', 'Delete')) {
+    must(await ctx.db.from('request_updates').delete().eq('id', del.dataset.upDel)); return reopen();
+  }
 }
 
 export async function render() {
