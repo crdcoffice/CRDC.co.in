@@ -17,6 +17,18 @@ Deno.serve(handle(async (req) => {
   const attachments = (Array.isArray(body.attachments) ? body.attachments : [])
     .filter((a: { path?: string }) => typeof a?.path === 'string' && a.path.startsWith(user.id + '/')).slice(0, 10);
 
+  // The Razorpay account is registered for visual-art educational consultancy
+  // only. Artwork orders and commission quotations are NOT paid online: they
+  // are handled as enquiries outside the payment gateway. Override with the
+  // ONLINE_PAYMENT_PURPOSES secret (comma-separated) only if Razorpay approves
+  // another line of business.
+  const allowed = (env('ONLINE_PAYMENT_PURPOSES', false) || 'booking,course').split(',').map((s) => s.trim());
+  if (!allowed.includes(String(body.purpose))) {
+    throw new HttpError(403, body.purpose === 'order' || body.purpose === 'quote'
+      ? 'Artworks and commissions are not paid online. Please send an enquiry and the studio will contact you.'
+      : 'This payment type is not available online.');
+  }
+
   switch (body.purpose) {
     case 'booking': {
       if (!body.service_id || !body.starts_at) throw new HttpError(400, 'Choose a service and a time');

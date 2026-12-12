@@ -195,7 +195,7 @@ async function requests() {
       ${q.valid_until ? `<p class="small muted">Valid until ${esc(fmtDate(q.valid_until))}</p>` : ''}
       <div class="flex mt-1" data-q="${q.id}">
         ${q.status === 'sent' && !expired ? `<button class="btn small" data-accept>Accept quotation</button><button class="btn small ghost" data-decline>Decline</button>` : ''}
-        ${due > 0 ? `<button class="btn small gold" data-payq>Pay ${q.status === 'accepted' && q.deposit_paise > 0 ? 'deposit' : 'balance'} — ${money(due, q.currency)}</button>` : ''}
+        ${due > 0 ? `<p class="small muted">Amount due: ${money(due, q.currency)}. Commissions are not paid online. The studio will contact you with payment details.</p>` : ''}
       </div><div data-qs="${q.id}" aria-live="polite"></div></div>`;
   };
   pane().innerHTML = rows.length ? rows.map((r) => `<article class="booking-card">
@@ -213,7 +213,7 @@ async function requests() {
     try {
       if (btn.matches('[data-accept],[data-decline]')) {
         const accept = btn.matches('[data-accept]');
-        if (!(await confirmDialog(accept ? 'Accept this quotation?' : 'Decline this quotation?', accept ? 'You can then pay the deposit or full amount online to begin.' : 'CRDC will be notified. You can still write to us to discuss it.', accept ? 'Accept' : 'Decline'))) return;
+        if (!(await confirmDialog(accept ? 'Accept this quotation?' : 'Decline this quotation?', accept ? 'The studio will then contact you with payment details to begin.' : 'CRDC will be notified. You can still write to us to discuss it.', accept ? 'Accept' : 'Decline'))) return;
         setBusy(btn, true); must(await db.rpc('respond_quote', { p_quote: id, p_accept: accept })); requests(); return;
       }
       if (btn.matches('[data-payq]')) {
@@ -311,7 +311,7 @@ const PAGES = { 'customer-dashboard': dashboard, 'customer-bookings': bookings, 
 export async function render(page) {
   if (!isConfigured()) {
     view().innerHTML = `<section class="portal-wrap is-ivory"><div class="wrap wrap-narrow"><h1>My CRDC</h1>${configNotice('Customer accounts — bookings, orders, quotations, invoices and documents —')}
-      <p class="mt-2 muted">Once connected, this area shows your bookings (with reschedule and cancel), artwork orders with tracking, commission and material requests with quotations to accept and pay, payment history, invoices, notifications and private documents.</p></div></section>`;
+      <p class="mt-2 muted">Once connected, this area shows your bookings (with reschedule and cancel), artwork orders with tracking, commission and material requests with quotations to review and accept, payment history, invoices, notifications and private documents.</p></div></section>`;
     return;
   }
   user = await requireUser();

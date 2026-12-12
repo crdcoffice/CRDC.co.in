@@ -21,7 +21,12 @@ export const cart = {
   add(slug) { const c = cart.get(); if (!c.includes(slug)) cart.set([...c, slug]); },
   remove(slug) { cart.set(cart.get().filter((s) => s !== slug)); },
 };
-const buyable = (a) => a.price_mode === 'fixed' && a.availability === 'available' && a.price_paise > 0;
+// Online artwork checkout is switched off: the Razorpay account covers visual-art
+// educational consultancy only, so every work is sold by enquiry. (The server
+// refuses artwork payments too.) Set ONLINE_ART_SALES = true only if Razorpay
+// approves artwork sales on this account.
+const ONLINE_ART_SALES = false;
+const buyable = (a) => ONLINE_ART_SALES && a.price_mode === 'fixed' && a.availability === 'available' && a.price_paise > 0;
 
 /* ----------------------------------------------------------- listing ---- */
 async function artworks() {
