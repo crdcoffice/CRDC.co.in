@@ -227,6 +227,7 @@ async function requests() {
       <table class="data small"><tbody>${(q.items || []).map((i) => `<tr><td>${esc(i.label)}${i.category ? ` <span class="muted">· ${esc(i.category)}</span>` : ''}</td><td class="right">${money(i.amount_paise, q.currency)}</td></tr>`).join('')}
         ${q.discount_paise ? `<tr><td>Discount</td><td class="right">− ${money(q.discount_paise, q.currency)}</td></tr>` : ''}
         ${q.tax_paise ? `<tr><td>GST</td><td class="right">${money(q.tax_paise, q.currency)}</td></tr>` : ''}
+        ${q.round_off_paise ? `<tr><td>Round off</td><td class="right">${q.round_off_paise < 0 ? '− ' : ''}${money(Math.abs(q.round_off_paise), q.currency)}</td></tr>` : ''}
         <tr><td><strong>Total${q.tax_paise ? ' (including GST)' : ''}</strong></td><td class="right"><strong>${money(q.total_paise, q.currency)}</strong></td></tr>
         ${q.deposit_paise ? `<tr><td>Advance to begin</td><td class="right">${money(q.deposit_paise, q.currency)}</td></tr>` : ''}</tbody></table>
       ${q.valid_until && q.status === 'sent' ? `<p class="small muted">Valid until ${esc(fmtDate(q.valid_until))}</p>` : ''}
