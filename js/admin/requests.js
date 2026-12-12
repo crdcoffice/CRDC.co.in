@@ -11,6 +11,7 @@ import { $, $$, esc, url, money, fmtDate, statusBadge, statusLabel, toast, showE
 import { must, invoke, getSetting } from '../database.js';
 import { CONFIG } from '../config.js';
 import { STAGE_LABEL, stagesFor, isMade, paymentSummary, PART_LABEL } from '../fulfil.js';
+import { hsnInput, gstSelect, gstBreakup, STATES, wireHsnPicker, cleanCode, GSTIN_RE } from '../hsn.js';
 import { ctx, area } from './shell.js';
 import { table, panel, signedUrlSafe } from './ui.js';
 
@@ -18,6 +19,7 @@ const KINDS = [['', 'All'], ['commission', 'Commissions'], ['material', 'Materia
 const STATUSES = ['new', 'reviewing', 'quoted', 'accepted', 'in_progress', 'completed', 'declined', 'closed'];
 const LINE_CATS = ['Materials', 'Labour', 'Research & development', 'Testing', 'Complexity', 'Framing / finishing', 'Packing & delivery', 'Installation', 'Travel', 'Other'];
 let rows = []; const filter = { kind: '', status: 'open', q: '' };
+let taxCfg = {}; // site_settings 'tax': gstin, pan, state, gst_quotes
 
 async function load() {
   let q = ctx.db.from('requests').select('*, quotes(id,number,status,total_paise)').order('created_at', { ascending: false }).limit(300);
@@ -37,17 +39,18 @@ function draw() {
   ], f, { empty: 'No requests in this view.' });
 }
 
-const lineRow = (i = {}) => `<tr class="qline"><td><input class="ql-label" value="${esc(i.label || '')}" placeholder="Description" required></td>
+const lineRow = (i = {}) => `<tr class="qline"><td><input class="ql-label" value="${esc(i.label || '')}" placeholder="Description" required>${hsnInput(i.hsn, { cls: 'ql-hsn' })}</td>
   <td><select class="ql-cat">${LINE_CATS.map((c) => `<option ${c === i.category ? 'selected' : ''}>${c}</option>`).join('')}</select></td>
   <td><input class="ql-qty" type="number" min="0" step="any" value="${esc(i.qty ?? 1)}"></td>
   <td><input class="ql-rate" type="number" min="0" step="0.01" value="${i.rate_paise != null ? i.rate_paise / 100 : i.amount_paise != null ? i.amount_paise / 100 : ''}" placeholder="₹"></td>
+  <td>${gstSelect(i.gst_rate)}</td>
   <td class="right ql-amt"></td><td><button type="button" class="link small" data-ql-rm>×</button></td></tr>`;
 
 function quoteEditor(q) {
   return `<div class="quote-builder" data-qb="${q.id || ''}">
     <div class="flex between"><h3 class="mb-0">${q.id ? `Quotation ${esc(q.number)} ${statusBadge(q.status)}` : 'New quotation'}</h3></div>
     <div class="field mt-1"><label>Title</label><input data-q-title value="${esc(q.title || '')}" placeholder="e.g. Marble relief, 24 × 36 in"></div>
-    <table class="data small mt-1 qtable"><thead><tr><th>Item</th><th>Category</th><th>Qty / hrs</th><th>Rate (₹)</th><th class="right">Amount</th><th></th></tr></thead>
+    <table class="data small mt-1 qtable"><thead><tr><th>Item · HSN / SAC</th><th>Category</th><th>Qty / hrs</th><th>Rate (₹)</th><th>GST</th><th class="right">Amount</th><th></th></tr></thead>
       <tbody>${(q.items?.length ? q.items : [{ category: 'Materials' }, { category: 'Labour' }, { category: 'Research & development' }, { category: 'Packing & delivery' }]).map(lineRow).join('')}</tbody></table>
     <button type="button" class="link small" data-ql-add>+ Add line</button>
     <div class="form-grid mt-1">
@@ -56,22 +59,63 @@ function quoteEditor(q) {
       <div class="field"><label>Valid until</label><input type="date" data-q-valid value="${esc(q.valid_until || new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10))}"></div>
       <div class="field full"><label>Message to the client</label><textarea rows="3" data-q-msg>${esc(q.message || '')}</textarea></div>
     </div>
+    <fieldset class="gst-box mt-1"><legend>GST</legend>
+      <div class="form-grid">
+        <div class="field"><label>GST on this quotation</label><select data-q-gst>
+          <option value="none" ${gstMode(q) === 'none' ? 'selected' : ''}>No GST</option>
+          <option value="exclusive" ${gstMode(q) === 'exclusive' ? 'selected' : ''}>Add GST to the prices</option></select></div>
+        <div class="field"><label>Place of supply</label><select data-q-pos>${STATES.map(([c, n]) => `<option value="${esc(n)}" ${n === (q.place_of_supply || taxCfg.state || '') ? 'selected' : ''}>${esc(n)} (${c})</option>`).join('')}</select>
+          <span class="hint">The client's state. Same as yours (${esc(taxCfg.state || 'not set')}) → CGST + SGST; otherwise IGST.</span></div>
+        <div class="field"><label>Client GSTIN (business clients)</label><input data-q-bgstin maxlength="15" value="${esc(q.buyer_gstin || '')}" placeholder="Optional" style="text-transform:uppercase"></div>
+        <div class="field"><label>Client billing address (optional)</label><input data-q-baddr maxlength="300" value="${esc(q.buyer_address || '')}"></div>
+      </div>
+      ${!taxCfg.gstin ? '<p class="notice small mb-0">Your GSTIN is not set. Add it in Settings → GST &amp; PAN so it prints on GST bills.</p>' : ''}
+      <p class="small muted mb-0">Type an HSN / SAC code under each item, or search by words (painting, pigment, consulting…). Suggested rates are a starting point — confirm with your accountant.</p>
+    </fieldset>
     <div class="summary mt-1"><div class="summary-row"><span>Subtotal</span><span data-q-sub></span></div><div class="summary-row"><span>Discount</span><span data-q-dsc></span></div>
+      <div data-q-taxrows></div>
       <div class="summary-row total"><span>Total</span><span data-q-tot></span></div><div class="summary-row"><span>Deposit</span><span data-q-dpt></span></div></div>
   </div>`;
 }
+const gstMode = (q) => q.gst_mode || (q.id ? 'none' : (taxCfg.gst_quotes ? 'exclusive' : 'none'));
 function calc(box) {
-  let sub = 0;
-  $$('.qline', box).forEach((tr) => { const a = Math.round((Number($('.ql-qty', tr).value) || 0) * (Number($('.ql-rate', tr).value) || 0) * 100); $('.ql-amt', tr).textContent = money(a); sub += a; });
-  const disc = Math.round((Number($('[data-q-disc]', box).value) || 0) * 100); const tot = Math.max(sub - disc, 0);
+  let sub = 0; const items = [];
+  $$('.qline', box).forEach((tr) => {
+    const a = Math.round((Number($('.ql-qty', tr).value) || 0) * (Number($('.ql-rate', tr).value) || 0) * 100);
+    $('.ql-amt', tr).textContent = money(a); sub += a;
+    items.push({ amount_paise: a, gst_rate: $('.ql-gst', tr).value });
+  });
+  const disc = Math.min(Math.round((Number($('[data-q-disc]', box).value) || 0) * 100), sub);
+  const mode = $('[data-q-gst]', box).value;
+  const b = gstBreakup({ items, discount_paise: disc, mode, supplyState: $('[data-q-pos]', box).value, homeState: taxCfg.state || '' });
+  const tot = Math.max(sub - disc, 0) + (mode === 'exclusive' ? b.tax : 0);
   const dep = Math.round(tot * Math.min(100, Math.max(0, Number($('[data-q-dep]', box).value) || 0)) / 100);
-  $('[data-q-sub]', box).textContent = money(sub); $('[data-q-dsc]', box).textContent = disc ? '− ' + money(disc) : '—'; $('[data-q-tot]', box).textContent = money(tot); $('[data-q-dpt]', box).textContent = dep ? money(dep) : 'Full payment';
+  $$('.ql-gst', box).forEach((sel) => { sel.disabled = mode === 'none'; });
+  $('[data-q-sub]', box).textContent = money(sub); $('[data-q-dsc]', box).textContent = disc ? '− ' + money(disc) : '—';
+  const row = (l, v) => `<div class="summary-row"><span>${l}</span><span>${money(v)}</span></div>`;
+  $('[data-q-taxrows]', box).innerHTML = mode === 'exclusive' ? row('Taxable value', b.taxable) + (b.inter ? row('IGST', b.igst) : row('CGST', b.cgst) + row('SGST', b.sgst)) : '';
+  $('[data-q-tot]', box).textContent = money(tot); $('[data-q-dpt]', box).textContent = dep ? money(dep) : 'Full payment';
   return { sub, disc, tot, dep };
 }
 function readQuote(box) {
-  const items = $$('.qline', box).map((tr) => { const qty = Number($('.ql-qty', tr).value) || 0; const rate = Math.round((Number($('.ql-rate', tr).value) || 0) * 100); return { label: $('.ql-label', tr).value.trim(), category: $('.ql-cat', tr).value, qty, rate_paise: rate, amount_paise: Math.round(qty * rate) }; }).filter((i) => i.label && i.amount_paise > 0);
+  const mode = $('[data-q-gst]', box).value;
+  const items = $$('.qline', box).map((tr) => {
+    const qty = Number($('.ql-qty', tr).value) || 0; const rate = Math.round((Number($('.ql-rate', tr).value) || 0) * 100);
+    const label = $('.ql-label', tr).value.trim(); const g = $('.ql-gst', tr).value;
+    const it = { label, category: $('.ql-cat', tr).value, qty, rate_paise: rate, amount_paise: Math.round(qty * rate) };
+    const hsn = cleanCode($('.ql-hsn', tr).value, `HSN / SAC code for “${label || 'item'}”`); if (hsn) it.hsn = hsn;
+    if (g !== '') it.gst_rate = Number(g);
+    return it;
+  }).filter((i) => i.label && i.amount_paise > 0);
+  if (mode === 'exclusive') {
+    const missing = items.filter((i) => i.gst_rate == null || !i.hsn).map((i) => i.label);
+    if (missing.length) throw new Error(`Add an HSN / SAC code and GST rate for: ${missing.join(', ')} (or choose “No GST”)`);
+  }
+  const bg = $('[data-q-bgstin]', box).value.trim().toUpperCase();
+  if (bg && !GSTIN_RE.test(bg)) throw new Error('The client GSTIN is not valid (15 characters, e.g. 19ABCDE1234F1Z5)');
   const { disc, dep } = calc(box);
-  return { title: $('[data-q-title]', box).value.trim(), items, discount_paise: disc, deposit_paise: dep, valid_until: $('[data-q-valid]', box).value || null, message: $('[data-q-msg]', box).value.trim() };
+  return { title: $('[data-q-title]', box).value.trim(), items, discount_paise: disc, deposit_paise: dep, valid_until: $('[data-q-valid]', box).value || null, message: $('[data-q-msg]', box).value.trim(),
+    gst_mode: mode, place_of_supply: $('[data-q-pos]', box).value || null, buyer_gstin: bg || null, buyer_address: $('[data-q-baddr]', box).value.trim() || null };
 }
 
 /* ------------------------------------------- payment, receipts, stages -- */
@@ -133,6 +177,7 @@ async function open(id) {
     getSetting('payment_details'),
   ]) : [[], [], {}];
   const canQuote = ctx.can('pricing') && ['commission', 'material', 'collaboration', 'artwork_enquiry', 'enquiry'].includes(r.kind);
+  if (canQuote) { taxCfg = await getSetting('tax'); wireHsnPicker(); }
   const d = panel({
     title: `${statusLabel(r.kind)} — ${r.code}`,
     body: `<dl class="specs small"><dt>From</dt><dd>${esc(r.name)} · <a href="mailto:${esc(r.email)}">${esc(r.email)}</a>${r.phone ? ' · ' + esc(r.phone) : ''}${r.user_id ? ' · has account' : ''}</dd>
@@ -155,6 +200,7 @@ async function open(id) {
   const qb = () => $('.quote-builder', d);
   if (qb()) calc(qb());
   d.addEventListener('input', () => { if (qb()) calc(qb()); });
+  d.addEventListener('change', () => { if (qb()) calc(qb()); });
   const saveQuote = async (send) => {
     const box = qb(); if (!box) return;
     const v = readQuote(box);

@@ -1192,3 +1192,122 @@ end $$;
 -- Requests whose quotation was accepted before stages existed
 update public.requests r set stage = 'accepted'
  where r.stage is null and exists (select 1 from public.quotes q where q.request_id = r.id and q.status = 'accepted');
+
+-- =========================================================================
+-- GST, HSN / SAC CODES AND PAN ON BILLS
+-- Tax details live in site_settings 'tax' (staff-only: it holds the PAN):
+--   { gstin, pan, legal_name, state, gst_quotes, gst_consultations, gst_artworks }
+-- Quotations: each line may carry hsn + gst_rate; gst_mode 'exclusive' adds
+-- GST on top (CGST+SGST within the studio's state, IGST otherwise). Totals
+-- are recalculated here, never trusted from the browser.
+-- Consultations and artwork orders are paid at the listed price, so their
+-- invoices show the GST contained in it ('inclusive').
+-- Every quotation and invoice keeps a copy of the tax details it was issued
+-- with, so later changes in Settings never alter an issued bill.
+-- =========================================================================
+alter table public.quotes add column if not exists gst_mode text not null default 'none';
+alter table public.quotes add column if not exists place_of_supply text;
+alter table public.quotes add column if not exists buyer_gstin text;
+alter table public.quotes add column if not exists buyer_address text;
+alter table public.quotes add column if not exists tax_paise integer not null default 0;
+alter table public.quotes add column if not exists tax jsonb not null default '{}'::jsonb;
+alter table public.quotes drop constraint if exists quotes_gst_mode_check;
+alter table public.quotes add constraint quotes_gst_mode_check check (gst_mode in ('none', 'exclusive'));
+alter table public.services add column if not exists sac text;
+alter table public.services add column if not exists gst_rate numeric(5,2);
+alter table public.artworks add column if not exists hsn text;
+alter table public.artworks add column if not exists gst_rate numeric(5,2);
+alter table public.invoices add column if not exists tax jsonb not null default '{}'::jsonb;
+do $$
+begin
+  alter table public.services drop constraint if exists services_tax_check;
+  alter table public.services add constraint services_tax_check check ((sac is null or sac ~ '^[0-9]{4,8}$') and (gst_rate is null or gst_rate in (0, 0.25, 3, 5, 18, 40)));
+  alter table public.artworks drop constraint if exists artworks_tax_check;
+  alter table public.artworks add constraint artworks_tax_check check ((hsn is null or hsn ~ '^[0-9]{4,8}$') and (gst_rate is null or gst_rate in (0, 0.25, 3, 5, 18, 40)));
+end $$;
+
+-- PAN and GSTIN settings are readable by staff only
+drop policy if exists settings_read on public.site_settings;
+create policy settings_read on public.site_settings for select
+  using (key <> 'tax' or public.has_perm('settings') or public.has_perm('pricing') or public.has_perm('requests'));
+
+create or replace function public.tax_snapshot() returns jsonb language sql stable security definer set search_path = public as $$
+  select jsonb_strip_nulls(jsonb_build_object('gstin', nullif(v->>'gstin', ''), 'pan', nullif(v->>'pan', ''), 'legal_name', nullif(v->>'legal_name', ''), 'state', nullif(v->>'state', '')))
+    from (select coalesce((select value from public.site_settings where key = 'tax'), '{}'::jsonb) v) s
+$$;
+revoke all on function public.tax_snapshot() from public, anon, authenticated;
+
+create or replace function public.quotes_calc() returns trigger language plpgsql security definer set search_path = public as $$
+declare sub integer; disc integer; tax integer := 0; it jsonb; a integer; net integer; r numeric;
+begin
+  -- validate line codes and rates
+  for it in select * from jsonb_array_elements(coalesce(new.items, '[]'::jsonb)) loop
+    if coalesce(it->>'hsn', '') <> '' and (it->>'hsn') !~ '^[0-9]{4,8}$' then
+      raise exception 'HSN / SAC code must be 4 to 8 digits: %', it->>'hsn';
+    end if;
+    if coalesce(it->>'gst_rate', '') <> '' and (it->>'gst_rate')::numeric not in (0, 0.25, 3, 5, 18, 40) then
+      raise exception 'GST rate % is not a valid rate', it->>'gst_rate';
+    end if;
+  end loop;
+  if coalesce(new.buyer_gstin, '') <> '' and upper(new.buyer_gstin) !~ '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$' then
+    raise exception 'The client GSTIN is not valid';
+  end if;
+  new.buyer_gstin := nullif(upper(trim(coalesce(new.buyer_gstin, ''))), '');
+  sub := coalesce((select sum((i->>'amount_paise')::int) from jsonb_array_elements(new.items) i), 0);
+  disc := least(greatest(coalesce(new.discount_paise, 0), 0), sub);
+  if new.gst_mode = 'exclusive' and sub > 0 then
+    for it in select * from jsonb_array_elements(new.items) loop
+      a := coalesce((it->>'amount_paise')::int, 0);
+      net := a - round(disc::numeric * a / sub)::int;
+      r := coalesce(nullif(it->>'gst_rate', '')::numeric, 0);
+      tax := tax + round(net::numeric * r / 100)::int;
+    end loop;
+  end if;
+  new.subtotal_paise := sub;
+  new.tax_paise := tax;
+  new.total_paise := greatest(sub - coalesce(new.discount_paise, 0), 0) + tax;
+  if new.deposit_paise > new.total_paise then new.deposit_paise := new.total_paise; end if;
+  -- the tax details are fixed once the client has accepted
+  if new.status in ('draft', 'sent') then new.tax := public.tax_snapshot(); end if;
+  if new.status = 'sent' and new.sent_at is null then new.sent_at := now(); end if;
+  return new;
+end $$;
+
+-- Invoices for consultations and artwork orders: add codes, rates and the
+-- tax details at the moment of issue.
+create or replace function public.invoices_tax() returns trigger language plpgsql security definer set search_path = public as $$
+declare cfg jsonb; s public.services; o public.orders; art public.artworks; arr jsonb := '[]'::jsonb; it jsonb; i integer := 0;
+        on_ boolean := false; pos text; first_hsn text; first_rate numeric;
+begin
+  cfg := coalesce((select value from public.site_settings where key = 'tax'), '{}'::jsonb);
+  if new.purpose = 'booking' and coalesce((cfg->>'gst_consultations')::boolean, false) then
+    select sv.* into s from public.bookings b join public.services sv on sv.id = b.service_id where b.id = new.ref_id;
+    if s.id is not null then
+      on_ := true;
+      new.items := (select coalesce(jsonb_agg(x || jsonb_strip_nulls(jsonb_build_object('hsn', s.sac, 'gst_rate', s.gst_rate))), '[]'::jsonb) from jsonb_array_elements(new.items) x);
+      pos := cfg->>'state'; -- services to an unregistered client: the supplier's location
+    end if;
+  elsif new.purpose = 'order' and coalesce((cfg->>'gst_artworks')::boolean, false) then
+    select * into o from public.orders where id = new.ref_id;
+    if o.id is not null then
+      on_ := true;
+      for it in select * from jsonb_array_elements(new.items) loop
+        if i < jsonb_array_length(o.items) then
+          select * into art from public.artworks where id = (o.items->i->>'artwork_id')::uuid;
+          if i = 0 then first_hsn := art.hsn; first_rate := art.gst_rate; end if;
+          arr := arr || jsonb_build_array(it || jsonb_strip_nulls(jsonb_build_object('hsn', art.hsn, 'gst_rate', art.gst_rate)));
+        else -- shipping is taxed with the goods it carries
+          arr := arr || jsonb_build_array(it || jsonb_strip_nulls(jsonb_build_object('hsn', first_hsn, 'gst_rate', first_rate)));
+        end if;
+        i := i + 1;
+      end loop;
+      new.items := arr;
+      pos := coalesce(nullif(new.billed_to->>'state', ''), cfg->>'state');
+    end if;
+  end if;
+  new.tax := public.tax_snapshot() || jsonb_build_object('mode', case when on_ then 'inclusive' else 'none' end)
+             || case when pos is not null then jsonb_build_object('place_of_supply', pos) else '{}'::jsonb end;
+  return new;
+end $$;
+drop trigger if exists invoices_tax on public.invoices;
+create trigger invoices_tax before insert on public.invoices for each row execute function public.invoices_tax();

@@ -3,6 +3,7 @@ import { esc, url, money, statusBadge } from '../components.js';
 import { SEED } from '../database.js';
 import { area } from './shell.js';
 import { crud } from './crud.js';
+import { GST_RATES, cleanCode } from '../hsn.js';
 
 const FIELDS = [
   { key: 'title', label: 'Title', required: true, full: true }, { key: 'slug', label: 'URL slug', type: 'slug', required: true },
@@ -16,6 +17,8 @@ const FIELDS = [
   { key: 'price_paise', label: 'Price (₹)', type: 'money', hint: 'Required for fixed price' },
   { key: 'availability', label: 'Availability', type: 'select', required: true, options: [['available', 'Available'], ['reserved', 'Reserved'], ['sold', 'Sold'], ['not_for_sale', 'Not for sale']] },
   { key: 'shipping_paise', label: 'Shipping & insurance (₹)', type: 'money', hint: '0 = included' }, { key: 'shipping_info', label: 'Shipping information', type: 'textarea', rows: 2, full: true },
+  { key: 'hsn', label: 'HSN code', type: 'hsn', kind: 'goods', hint: 'Search or type, e.g. 9701 (paintings) or 9703 (sculpture).' },
+  { key: 'gst_rate', label: 'GST rate (included in the price)', type: 'select', options: GST_RATES.map((r) => [String(r), `${r}%`]), hint: 'Used when “Artwork order invoices include GST” is on in Settings → GST & PAN.' },
   { key: 'coa', label: 'Certificate of authenticity', type: 'checkbox' }, { key: 'featured', label: 'Feature on the homepage', type: 'checkbox' },
   { section: 'Publishing' },
   { key: 'status', label: 'Status', type: 'select', required: true, options: [['draft', 'Draft'], ['published', 'Published'], ['archived', 'Archived']] }, { key: 'sort', label: 'Order', type: 'number' },
@@ -34,6 +37,7 @@ export async function render() {
     extraActions: (r) => `<a class="small" href="${url('artwork.html?slug=' + r.slug)}" target="_blank">View</a>`,
     beforeSave: (v) => {
       if (v.price_mode === 'fixed' && !(v.price_paise > 0)) throw new Error('A fixed-price artwork needs a price');
+      v.hsn = cleanCode(v.hsn, 'HSN code') || null; v.gst_rate = v.gst_rate == null || v.gst_rate === '' ? null : Number(v.gst_rate);
       v.shipping_paise ??= 0; if (v.availability !== 'reserved') v.reserved_until = null;
     },
   });

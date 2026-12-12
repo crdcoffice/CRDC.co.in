@@ -10,36 +10,47 @@ import { $, $$, esc, url, toast, showError, confirmDialog } from '../components.
 import { must, saveSetting, getSetting, SEED } from '../database.js';
 import { ctx, area } from './shell.js';
 import { formHTML, readForm, wireForm } from './ui.js';
+import { STATES, GSTIN_RE, PAN_RE, stateCode } from '../hsn.js';
 
 const PAGES = [
   ['site', 'Site & contact'], ['theme', 'Colours & logo'], ['nav', 'Navigation'], ['footer', 'Footer'],
   ['page:home', 'Homepage'], ['page:about', 'About'], ['page:story', 'Founding story'], ['page:founder', 'Founder'],
   ['page:fellowship', 'Fellowship page'], ['page:privacy', 'Privacy & terms'],
-  ['support', 'Support contacts (on bills)'], ['payment_details', 'Payment details (commissions & artworks)'],
+  ['tax', 'GST & PAN (on bills)'], ['support', 'Support contacts (on bills)'], ['payment_details', 'Payment details (commissions & artworks)'],
 ];
 const EXTRA = {
-  site: { gstin: '' },
   'page:fellowship': { title: 'A year inside the laboratory.', status: 'The first call for applications will be announced here and in the newsletter.', body: '' },
   'page:privacy': { body: '', updated: '' },
+  tax: { legal_name: '', gstin: '', pan: '', state: '', gst_quotes: false, gst_consultations: false, gst_artworks: false },
   support: { phone: '+91 7558702489', email: 'crdcoffice01@gmail.com', email_alt: 'crdcoffice01@crdc.co.in', note: '' },
   payment_details: { bank_details: '', payment_link: '', note: 'Advance payments are non-refundable once work has begun, unless agreed otherwise in writing.' },
 };
 const HINTS = {
   expansion: 'Official expansion of “CRDC”. Leave empty until it is final — the site then shows only the acronym.',
-  descriptor: 'Shown beside the logo and in the footer.', email: 'Public contact address.', gstin: 'Shown on invoices if set.',
+  descriptor: 'Shown beside the logo and in the footer.', email: 'Public contact address.',
+  legal_name: 'Name registered for GST, if different from CRDC. Printed on bills.',
+  gstin: '15 characters, e.g. 19ABCDE1234F1Z5. Printed on every quotation and invoice.',
+  pan: '10 characters, e.g. ABCDE1234F. Printed on bills. Only staff can see this setting; clients see it only on their own bills.',
+  state: 'The state you are registered in. Decides CGST + SGST (same state) or IGST (other states).',
+  gst_quotes: 'New commission and artwork quotations start with “Add GST”. You can switch it off on any quotation.',
+  gst_consultations: 'Consultation prices include GST; their invoices show the SAC code and the GST inside the price. Set the SAC and rate on each service in Services & pricing.',
+  gst_artworks: 'Artwork prices include GST; order invoices show the HSN code and the GST inside the price. Set the HSN and rate on each artwork.',
   bank_details: 'Shown to clients when you request a commission or artwork payment. One item per line, e.g. account name, bank, account number, IFSC, UPI ID. You can still change it for each quotation.',
   payment_link: 'Optional. Used as the default payment link. Do not use the Razorpay account that is registered for consultations only.',
   email_alt: 'Second support email, printed with the phone number on every quotation, receipt and invoice.',
   hero_images: 'Images for the opening slideshow (paths or uploaded URLs).', selected_projects: 'Research project slugs.',
 };
 
+const LABELS = { legal_name: 'Legal name', gstin: 'GSTIN', pan: 'PAN', state: 'State of registration',
+  gst_quotes: 'Add GST to new commission & artwork quotations', gst_consultations: 'Consultation invoices include GST', gst_artworks: 'Artwork order invoices include GST' };
 const human = (k) => k.replace(/^data\./, '').replace(/_/g, ' ').replace(/\b\w/, (c) => c.toUpperCase());
 const isImg = (k, v) => /(image|portrait|logo|cover|poster)/.test(k) || (typeof v === 'string' && /\.(jpe?g|png|webp|svg|gif)$/i.test(v));
 
 /** Derive form fields from a sample value (recursively for lists of objects). */
 function schemaFrom(sample, prefix = '') {
   return Object.entries(sample).map(([k, v]) => {
-    const key = prefix + k; const label = human(k); const hint = HINTS[k];
+    const key = prefix + k; const label = LABELS[k] || human(k); const hint = HINTS[k];
+    if (k === 'state' && !prefix) return { key, label, type: 'select', options: STATES.map(([c, n]) => [n, `${n} (${c})`]), hint };
     if (Array.isArray(v)) {
       if (v.length && typeof v[0] === 'object') {
         const merged = Object.assign({}, ...v.map((x) => Object.fromEntries(Object.entries(x).filter(([, y]) => !Array.isArray(y) || y.length))));
@@ -65,6 +76,7 @@ function schemaFrom(sample, prefix = '') {
 
 async function editSetting(key) {
   const sample = { ...(SEED.SETTINGS[key] ?? {}), ...(EXTRA[key] || {}) };
+  if (key === 'site') delete sample.gstin; // now under GST & PAN
   const isList = Array.isArray(SEED.SETTINGS[key]);
   const current = await getSetting(key);
   const fields = isList ? [{ key: 'items', label: 'Menu items', type: 'repeater', item: 'menu item', fields: schemaFrom(Object.assign({}, ...SEED.SETTINGS[key], { children: [{ label: '', href: '', note: '' }] })) }] : schemaFrom(sample);
@@ -77,6 +89,14 @@ async function editSetting(key) {
     e.preventDefault();
     try {
       const v = readForm($('[data-scope]', form), fields, {});
+      if (key === 'tax') {
+        v.gstin = (v.gstin || '').toUpperCase().replace(/\s+/g, ''); v.pan = (v.pan || '').toUpperCase().replace(/\s+/g, '');
+        if (v.gstin && !GSTIN_RE.test(v.gstin)) throw new Error('GSTIN is not valid (15 characters, e.g. 19ABCDE1234F1Z5)');
+        if (v.pan && !PAN_RE.test(v.pan)) throw new Error('PAN is not valid (10 characters, e.g. ABCDE1234F)');
+        if (v.gstin && v.pan && v.gstin.slice(2, 12) !== v.pan) throw new Error('The PAN does not match characters 3–12 of the GSTIN');
+        if (v.gstin && v.state && v.gstin.slice(0, 2) !== stateCode(v.state)) throw new Error(`The GSTIN starts with ${v.gstin.slice(0, 2)}, but ${v.state} is state code ${stateCode(v.state)}`);
+        if ((v.gst_quotes || v.gst_consultations || v.gst_artworks) && (!v.gstin || !v.state)) throw new Error('Add your GSTIN and state before switching GST on');
+      }
       const value = isList ? v.items.map((it) => ({ ...it, children: it.children?.filter((c) => c.label && c.href).length ? it.children.filter((c) => c.label && c.href) : undefined, href: it.children?.some((c) => c.label) ? undefined : it.href })) : v;
       await saveSetting(key, value); toast('Saved. Reload the website to see the change.', 'success');
     } catch (err) { showError(err); }

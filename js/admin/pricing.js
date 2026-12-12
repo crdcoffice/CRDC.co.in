@@ -5,6 +5,7 @@ import { $, money, statusBadge } from '../components.js';
 import { servicePrice } from '../database.js';
 import { area } from './shell.js';
 import { crud } from './crud.js';
+import { GST_RATES, cleanCode } from '../hsn.js';
 
 const CAT_FIELDS = [{ key: 'title', label: 'Title', required: true }, { key: 'slug', label: 'Slug', type: 'slug', required: true },
   { key: 'summary', label: 'Summary', type: 'textarea', full: true }, { key: 'image', label: 'Image', type: 'image', full: true },
@@ -29,6 +30,9 @@ export async function render() {
     { key: 'price_paise', label: 'Price (₹)', type: 'money' }, { key: 'hourly_rate_paise', label: 'Hourly rate (₹)', type: 'money' },
     { key: 'special_price_paise', label: 'Special price (₹, overrides)', type: 'money' }, { key: 'discount_percent', label: 'Discount (%)', type: 'percent' },
     { key: 'deposit_percent', label: 'Paid online at booking (%)', type: 'percent', hint: '100 = full payment; less = deposit' }, { key: 'sort', label: 'Order', type: 'number' },
+    { section: 'GST (on the invoice)' },
+    { key: 'sac', label: 'SAC code', type: 'hsn', kind: 'services', hint: 'Search or type, e.g. 998399 (art consultancy) or 999293 (workshops).' },
+    { key: 'gst_rate', label: 'GST rate (included in the price)', type: 'select', options: GST_RATES.map((r) => [String(r), `${r}%`]), hint: 'Used when “Consultation invoices include GST” is on in Settings → GST & PAN.' },
   ];
   await crud({ el: $('[data-pane=svc]'), table: 'services', noun: 'service', fields: FIELDS, order: [['category', true], ['sort', true]],
     defaults: { duration_min: 60, modes: ['online', 'in_person'], pricing_type: 'fixed', discount_percent: 0, deposit_percent: 100, is_active: true, sort: 0 },
@@ -40,6 +44,7 @@ export async function render() {
       if (v.pricing_type === 'fixed' && v.price_paise == null && v.special_price_paise == null) throw new Error('Enter a price');
       if (v.pricing_type === 'hourly' && v.hourly_rate_paise == null) throw new Error('Enter an hourly rate');
       v.discount_percent ??= 0; v.deposit_percent ??= 100;
+      v.sac = cleanCode(v.sac, 'SAC code') || null; v.gst_rate = v.gst_rate == null || v.gst_rate === '' ? null : Number(v.gst_rate);
       if (v.deposit_percent < 1 || v.deposit_percent > 100) throw new Error('Deposit must be between 1 and 100%');
     } });
   area().addEventListener('click', (e) => {

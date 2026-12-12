@@ -321,4 +321,65 @@ do $$ begin
   if (select status from public.requests where id = '00000000-0000-0000-0000-00000000d101') <> 'completed' then raise exception 'delivered not completed'; end if;
 end $$;
 
-\echo '  ✓ slots, pricing, holds, double-booking, payments, refunds, RLS, spam limit, quotes, orders, courses, analytics, captcha, offline payments & tracking'
+
+-- 15. GST, HSN / SAC and PAN --------------------------------------------------
+insert into public.site_settings (key, value) values ('tax', '{"gstin":"19ABCDE1234F1Z5","pan":"ABCDE1234F","legal_name":"CRDC","state":"West Bengal","gst_consultations":true,"gst_artworks":true}')
+  on conflict (key) do update set value = excluded.value;
+insert into public.requests (id, kind, user_id, name, email, subject) values
+  ('00000000-0000-0000-0000-00000000d201', 'commission', '00000000-0000-0000-0000-0000000000b2', 'Bob', 'bob@example.com', 'Mural');
+insert into public.quotes (id, request_id, user_id, items, discount_paise, deposit_paise, status, gst_mode, place_of_supply) values
+  ('00000000-0000-0000-0000-00000000e201', '00000000-0000-0000-0000-00000000d201', '00000000-0000-0000-0000-0000000000b2',
+   '[{"label":"Painting","hsn":"9701","gst_rate":5,"amount_paise":1000000},{"label":"Consulting","hsn":"998399","gst_rate":18,"amount_paise":200000}]',
+   120000, 0, 'sent', 'exclusive', 'Maharashtra');
+do $$ declare q public.quotes; begin
+  select * into q from public.quotes where id = '00000000-0000-0000-0000-00000000e201';
+  -- discount shared 100000 / 20000: 900000 x 5% + 180000 x 18% = 45000 + 32400
+  if q.tax_paise <> 77400 or q.total_paise <> 1157400 then raise exception 'GST total wrong: % / %', q.tax_paise, q.total_paise; end if;
+  if q.tax->>'pan' <> 'ABCDE1234F' or q.tax->>'state' <> 'West Bengal' then raise exception 'quote tax snapshot missing'; end if;
+  update public.quotes set gst_mode = 'none' where id = q.id;
+  if (select total_paise from public.quotes where id = q.id) <> 1080000 then raise exception 'GST not removed'; end if;
+  update public.quotes set gst_mode = 'exclusive' where id = q.id;
+  begin update public.quotes set items = '[{"label":"x","hsn":"97A1","amount_paise":100}]' where id = q.id; raise exception 'bad HSN accepted';
+  exception when others then if sqlerrm not like 'HSN / SAC code must be%' then raise; end if; end;
+  begin update public.quotes set items = '[{"label":"x","gst_rate":7,"amount_paise":100}]' where id = q.id; raise exception 'bad rate accepted';
+  exception when others then if sqlerrm not like 'GST rate%' then raise; end if; end;
+  begin update public.quotes set buyer_gstin = '12345' where id = q.id; raise exception 'bad GSTIN accepted';
+  exception when others then if sqlerrm <> 'The client GSTIN is not valid' then raise; end if; end;
+end $$;
+-- the customer sees the PAN on their own bill, but not in public settings
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b2', false);
+select public.respond_quote('00000000-0000-0000-0000-00000000e201', true);
+do $$ begin
+  if exists (select 1 from public.site_settings where key = 'tax') then raise exception 'customer can read tax settings'; end if;
+  if (select tax->>'pan' from public.quotes where id = '00000000-0000-0000-0000-00000000e201') <> 'ABCDE1234F' then raise exception 'customer cannot see PAN on bill'; end if;
+end $$;
+set role anon;
+do $$ begin if exists (select 1 from public.site_settings where key = 'tax') then raise exception 'anon can read tax settings'; end if; end $$;
+reset role;
+-- issued bills keep the details they were issued with
+update public.site_settings set value = value || '{"pan":"ZZZZZ9999Z"}' where key = 'tax';
+update public.quotes set message = 'Thanks' where id = '00000000-0000-0000-0000-00000000e201';
+do $$ begin
+  if (select tax->>'pan' from public.quotes where id = '00000000-0000-0000-0000-00000000e201') <> 'ABCDE1234F' then raise exception 'accepted quote tax changed'; end if;
+end $$;
+-- consultation invoice gets the service SAC and rate, GST inside the price
+update public.services set sac = '998399', gst_rate = 18 where id = (select service_id from public.bookings order by created_at limit 1);
+insert into public.invoices (number, user_id, purpose, ref_id, items, total_paise)
+  select 'TEST/GST/1', b.user_id, 'booking', b.id, '[{"label":"Session","amount_paise":118000}]', 118000 from public.bookings b order by b.created_at limit 1;
+do $$ declare i public.invoices; begin
+  select * into i from public.invoices where number = 'TEST/GST/1';
+  if i.id is null then raise exception 'test invoice not created'; end if;
+  if i.items->0->>'hsn' <> '998399' or (i.items->0->>'gst_rate')::numeric <> 18 then raise exception 'invoice codes missing: %', i.items; end if;
+  if i.tax->>'mode' <> 'inclusive' or i.tax->>'gstin' <> '19ABCDE1234F1Z5' or i.tax->>'place_of_supply' <> 'West Bengal' then raise exception 'invoice tax snapshot wrong: %', i.tax; end if;
+  begin update public.services set sac = 'abc' where sac = '998399'; raise exception 'bad SAC accepted';
+  exception when check_violation then null; end;
+end $$;
+update public.site_settings set value = value || '{"gst_consultations":false}' where key = 'tax';
+insert into public.invoices (number, user_id, purpose, ref_id, items, total_paise)
+  select 'TEST/GST/2', b.user_id, 'booking', b.id, '[{"label":"Session","amount_paise":118000}]', 118000 from public.bookings b order by b.created_at limit 1;
+do $$ begin
+  if (select tax->>'mode' from public.invoices where number = 'TEST/GST/2') <> 'none' then raise exception 'GST applied while switched off'; end if;
+end $$;
+
+\echo '  ✓ slots, pricing, holds, double-booking, payments, refunds, RLS, spam limit, quotes, orders, courses, analytics, captcha, offline payments & tracking, GST & HSN'

@@ -78,3 +78,16 @@ pre.bank { font: 400 .92rem/1.5 var(--f-sans); white-space: pre-wrap; background
   .invoice-page { padding: 0; background: none; }
   .invoice { box-shadow: none; padding: 0; }
 }
+
+/* Bills with HSN / SAC and GST */
+table.bill td, table.bill th { vertical-align: top; }
+table.bill tr.sum td { border-bottom: 0; padding-top: .3rem; padding-bottom: .3rem; }
+table.bill tr.sum td:first-child { text-align: right; }
+@media print { table.bill { font-size: 10pt; } .invoice .table-wrap { overflow: visible; } }
+@media (max-width: 640px) {
+  table.bill { font-size: .78rem; }
+  table.bill th { font-size: .62rem; letter-spacing: .04em; }
+  table.bill th, table.bill td { padding: .5rem .3rem; }
+  table.bill td:first-child, table.bill th:first-child { padding-left: 0; }
+  table.bill td:last-child, table.bill th:last-child { padding-right: 0; white-space: nowrap; }
+}

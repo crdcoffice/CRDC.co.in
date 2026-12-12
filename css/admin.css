@@ -109,3 +109,19 @@ dialog.side-panel form { display: grid; grid-template-rows: auto 1fr auto; heigh
   .settings-nav { position: static; grid-auto-flow: column; overflow-x: auto; }
   .admin-cols { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* HSN / SAC search dropdown and GST box */
+.hsn-pick { position: relative; display: block; }
+.qtable .hsn-pick { margin-top: .3rem; }
+.qtable .ql-hsn { font-size: .78rem; }
+.hsn-list { position: absolute; z-index: 40; left: 0; top: calc(100% + 2px); width: min(420px, 86vw); max-height: 260px; overflow: auto; margin: 0; padding: .25rem 0; list-style: none;
+  background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 10px 28px rgba(13, 21, 48, .18); }
+.hsn-list li { margin: 0; }
+.hsn-list li.muted { padding: .55rem .75rem; font-size: .8rem; }
+.hsn-list button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: .5rem .75rem; font: inherit; font-size: .82rem; line-height: 1.35; cursor: pointer; color: inherit; }
+.hsn-list button:hover, .hsn-list button:focus { background: var(--ivory); outline: none; }
+.hsn-list strong { font-variant-numeric: tabular-nums; margin-right: .35rem; }
+.hsn-list em { font-style: normal; color: var(--gold); margin-left: .25rem; white-space: nowrap; }
+.gst-box { border: 1px solid var(--line); border-radius: 6px; padding: .75rem 1rem 1rem; }
+.gst-box legend { padding: 0 .4rem; font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.qtable .ql-gst { min-width: 72px; }

@@ -5,6 +5,7 @@
    ========================================================================== */
 import { $, $$, esc, url, safeHTML, toast, showError, icon } from '../components.js';
 import { uploadFiles, signedUrl } from '../database.js';
+import { hsnInput, wireHsnPicker } from '../hsn.js';
 import { CONFIG } from '../config.js';
 
 let n = 0;
@@ -69,7 +70,7 @@ export function pickFile(accept, multiple = false) {
 /**
  * spec: { key, label, type, options, hint, full, required, fields (repeater), placeholder, step }
  * types: text, textarea, number, money, percent, date, datetime, time, select, checkbox, tags, lines,
- *        image, file, images, richtext, color, json, repeater, slug, readonly
+ *        image, file, images, richtext, color, json, repeater, slug, readonly, hsn (HSN / SAC code with search)
  */
 export function fieldHTML(f, values) {
   const id = `af${++n}`; const v = get(values, f.key);
@@ -99,6 +100,7 @@ export function fieldHTML(f, values) {
       <button type="button" class="btn small ghost mt-1" data-add-images="${f.captions !== false ? 1 : 0}">Add images</button>`, 'full');
     case 'repeater': return wrap(`<span class="label">${esc(f.label)}</span><div class="rep" data-rep>${(v || []).map((it) => repItem(f, it)).join('')}</div>
       <button type="button" class="btn small ghost" data-rep-add>Add ${esc(f.item || 'item')}</button><template>${repItem(f, {})}</template>`, 'full');
+    case 'hsn': wireHsnPicker(); return wrap(`${lab}${hsnInput(v, { id, kind: f.kind || '' })}`);
     case 'readonly': return wrap(`<span class="label">${esc(f.label)}</span><div class="ro">${esc(v ?? '—')}</div>`);
     default: return wrap(`${lab}<input id="${id}" type="${f.type === 'slug' ? 'text' : f.type || 'text'}" value="${esc(v ?? '')}" ${req} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''} ${f.type === 'slug' ? 'pattern="[a-z0-9][a-z0-9-]*"' : ''}>`);
   }
