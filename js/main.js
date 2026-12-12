@@ -5,6 +5,7 @@
    ========================================================================== */
 import { renderLayout, reveal, bindLightbox, showError } from './components.js';
 import { trackView } from './database.js';
+import './fileopen.js';
 
 const MODULES = {
   home: './pages/home.js',
