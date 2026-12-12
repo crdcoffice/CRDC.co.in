@@ -320,7 +320,7 @@ async function quotation() {
     ${showRequest ? `<div class="pay-box mt-2"><p class="eyebrow mb-0">${esc(PART_LABEL[sum.part])} requested</p><p class="pay-amount">${money(sum.requested, q.currency)}</p>
       ${q.payment_link ? `<p class="small">Payment link: <a href="${esc(q.payment_link)}">${esc(q.payment_link)}</a></p>` : ''}
       ${q.bank_details ? `<pre class="bank">${esc(q.bank_details)}</pre>` : ''}${q.payment_note ? `<p class="small">${esc(q.payment_note)}</p>` : ''}
-      <p class="small mb-0">Please write <strong>${esc(q.number)}</strong> as the payment reference, then upload the receipt in your CRDC account (Commissions &amp; quotes).</p></div>` : ''}
+      <p class="small mb-0">Please write <strong>${esc(q.number)}</strong> as the payment reference, then upload the receipt in your CRDC account (Commissions &amp; purchases).</p></div>` : ''}
     ${q.valid_until && q.status === 'sent' ? `<p class="small muted mt-1">This quotation is valid until ${esc(fmtDate(q.valid_until))}.</p>` : ''}
     ${pd.note ? `<p class="small muted mt-1">${esc(pd.note)}</p>` : ''}
     ${supportHTML(sup)}
