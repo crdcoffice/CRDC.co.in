@@ -225,7 +225,7 @@ export async function renderLayout() {
         <div class="footer-bottom">
           <span>© ${new Date().getFullYear()} ${esc(site.name)}${site.expansion ? ' — ' + esc(site.expansion) : ''}. All rights reserved.</span>
           <span><a href="${url('contact.html')}">${esc(site.email)}</a> · ${esc(site.address)}</span>
-          <span><a href="${url('faq.html')}">FAQs</a> · <a href="${url('privacy.html')}">Privacy & terms</a> · <a href="${url('admin/login.html')}">Staff</a></span>
+          <span><a href="${url('faq.html')}">FAQs</a> · <a href="${url('privacy.html')}">Privacy & terms</a> · <a href="${url('payment-process.html')}">Booking & payment</a> · <a href="${url('admin/login.html')}">Staff</a></span>
         </div>
       </div>
     </footer>`;
