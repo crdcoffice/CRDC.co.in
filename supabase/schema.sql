@@ -1311,3 +1311,59 @@ begin
 end $$;
 drop trigger if exists invoices_tax on public.invoices;
 create trigger invoices_tax before insert on public.invoices for each row execute function public.invoices_tax();
+
+-- ---------------------------------------------------------------------------
+-- Bill layout: letterhead, bank and signature on bills; ship-to address;
+-- quotation totals rounded to the rupee.
+-- ---------------------------------------------------------------------------
+alter table public.quotes add column if not exists ship_address text;
+alter table public.quotes add column if not exists round_off_paise integer not null default 0;
+
+create or replace function public.tax_snapshot() returns jsonb language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_object_agg(k, v->>k), '{}'::jsonb)
+    from (select coalesce((select value from public.site_settings where key = 'tax'), '{}'::jsonb) v) s,
+         unnest(array['gstin', 'pan', 'legal_name', 'state', 'tagline', 'subline', 'address', 'phone', 'email', 'udyam', 'logo',
+                      'signature', 'signatory', 'signatory_title', 'upi', 'account_name', 'bank_name', 'account_no', 'ifsc', 'branch', 'terms']) k
+   where jsonb_typeof(v->k) = 'string' and btrim(v->>k) <> ''
+$$;
+revoke all on function public.tax_snapshot() from public, anon, authenticated;
+
+create or replace function public.quotes_calc() returns trigger language plpgsql security definer set search_path = public as $$
+declare sub integer; disc integer; tax integer := 0; it jsonb; a integer; net integer; r numeric; raw integer;
+begin
+  -- validate line codes, rates and text
+  for it in select * from jsonb_array_elements(coalesce(new.items, '[]'::jsonb)) loop
+    if coalesce(it->>'hsn', '') <> '' and (it->>'hsn') !~ '^[0-9]{4,8}$' then
+      raise exception 'HSN / SAC code must be 4 to 8 digits: %', it->>'hsn';
+    end if;
+    if coalesce(it->>'gst_rate', '') <> '' and (it->>'gst_rate')::numeric not in (0, 0.25, 3, 5, 18, 40) then
+      raise exception 'GST rate % is not a valid rate', it->>'gst_rate';
+    end if;
+    if length(coalesce(it->>'details', '')) > 4000 then raise exception 'Line details are too long (4000 characters at most)'; end if;
+  end loop;
+  if coalesce(new.buyer_gstin, '') <> '' and upper(new.buyer_gstin) !~ '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$' then
+    raise exception 'The client GSTIN is not valid';
+  end if;
+  new.buyer_gstin := nullif(upper(trim(coalesce(new.buyer_gstin, ''))), '');
+  new.ship_address := nullif(trim(coalesce(new.ship_address, '')), '');
+  sub := coalesce((select sum((i->>'amount_paise')::int) from jsonb_array_elements(new.items) i), 0);
+  disc := least(greatest(coalesce(new.discount_paise, 0), 0), sub);
+  if new.gst_mode = 'exclusive' and sub > 0 then
+    for it in select * from jsonb_array_elements(new.items) loop
+      a := coalesce((it->>'amount_paise')::int, 0);
+      net := a - round(disc::numeric * a / sub)::int;
+      r := coalesce(nullif(it->>'gst_rate', '')::numeric, 0);
+      tax := tax + round(net::numeric * r / 100)::int;
+    end loop;
+  end if;
+  new.subtotal_paise := sub;
+  new.tax_paise := tax;
+  raw := greatest(sub - coalesce(new.discount_paise, 0), 0) + tax;
+  new.total_paise := (round(raw / 100.0) * 100)::int;  -- to the nearest rupee
+  new.round_off_paise := new.total_paise - raw;
+  if new.deposit_paise > new.total_paise then new.deposit_paise := new.total_paise; end if;
+  -- the tax details are fixed once the client has accepted
+  if new.status in ('draft', 'sent') then new.tax := public.tax_snapshot(); end if;
+  if new.status = 'sent' and new.sent_at is null then new.sent_at := now(); end if;
+  return new;
+end $$;

@@ -10,25 +10,34 @@ import { $, $$, esc, url, toast, showError, confirmDialog } from '../components.
 import { must, saveSetting, getSetting, SEED } from '../database.js';
 import { ctx, area } from './shell.js';
 import { formHTML, readForm, wireForm } from './ui.js';
-import { STATES, GSTIN_RE, PAN_RE, stateCode } from '../hsn.js';
+import { STATES, GSTIN_RE, PAN_RE, UPI_RE, stateCode } from '../hsn.js';
 
 const PAGES = [
   ['site', 'Site & contact'], ['theme', 'Colours & logo'], ['nav', 'Navigation'], ['footer', 'Footer'],
   ['page:home', 'Homepage'], ['page:about', 'About'], ['page:story', 'Founding story'], ['page:founder', 'Founder'],
   ['page:fellowship', 'Fellowship page'], ['page:privacy', 'Privacy & terms'],
-  ['tax', 'GST & PAN (on bills)'], ['support', 'Support contacts (on bills)'], ['payment_details', 'Payment details (commissions & artworks)'],
+  ['tax', 'Bills: letterhead, GST, PAN & bank'], ['support', 'Support contacts (on bills)'], ['payment_details', 'Payment details (commissions & artworks)'],
 ];
 const EXTRA = {
   'page:fellowship': { title: 'A year inside the laboratory.', status: 'The first call for applications will be announced here and in the newsletter.', body: '' },
   'page:privacy': { body: '', updated: '' },
-  tax: { legal_name: '', gstin: '', pan: '', state: '', gst_quotes: false, gst_consultations: false, gst_artworks: false },
+  tax: { legal_name: '', tagline: 'Creative Research • Conservation • Innovation', subline: '', address: '', phone: '', email: '', logo: '',
+    gstin: '', pan: '', udyam: '', state: '', signatory: '', signatory_title: '',
+    account_name: '', bank_name: '', account_no: '', ifsc: '', branch: '', upi: '',
+    terms: 'Payment due within 15 days. Thank you for supporting original art.',
+    gst_quotes: false, gst_consultations: false, gst_artworks: false },
   support: { phone: '+91 7558702489', email: 'crdcoffice01@gmail.com', email_alt: 'crdcoffice01@crdc.co.in', note: '' },
   payment_details: { bank_details: '', payment_link: '', note: 'Advance payments are non-refundable once work has begun, unless agreed otherwise in writing.' },
 };
 const HINTS = {
   expansion: 'Official expansion of “CRDC”. Leave empty until it is final — the site then shows only the acronym.',
   descriptor: 'Shown beside the logo and in the footer.', email: 'Public contact address.',
-  legal_name: 'Name registered for GST, if different from CRDC. Printed on bills.',
+  legal_name: 'Full registered name, as on your GST certificate. Printed large at the top of every bill. Empty: the site name is used.',
+  udyam: 'Udyam / MSME registration number, e.g. UDYAM-WB-00-0000000. Printed in the letterhead.',
+  signatory: 'Name printed under the signature, e.g. the founder.', signatory_title: 'e.g. Founder.',
+  account_name: 'Bank account printed under “Pay to” when you request a payment (unless you type other bank details for that quotation).',
+  upi: 'UPI ID, e.g. name@oksbi. Bills that request a payment show a “Scan to pay” QR code for the exact amount.',
+  terms: 'Notes printed on every quotation and bill.',
   gstin: '15 characters, e.g. 19ABCDE1234F1Z5. Printed on every quotation and invoice.',
   pan: '10 characters, e.g. ABCDE1234F. Printed on bills. Only staff can see this setting; clients see it only on their own bills.',
   state: 'The state you are registered in. Decides CGST + SGST (same state) or IGST (other states).',
@@ -41,7 +50,16 @@ const HINTS = {
   hero_images: 'Images for the opening slideshow (paths or uploaded URLs).', selected_projects: 'Research project slugs.',
 };
 
-const LABELS = { legal_name: 'Legal name', gstin: 'GSTIN', pan: 'PAN', state: 'State of registration',
+/** Labels and hints that apply only on the bills (tax) page, where shared keys mean something else. */
+const TAX_FIELDS = {
+  tagline: ['Tagline', 'Printed under the name, e.g. Creative Research • Conservation • Innovation.'],
+  subline: ['Line under the tagline', 'Small line under the tagline, e.g. Founder - (name) · since 2019.'],
+  address: ['Address', 'Business address printed in the letterhead.'],
+  phone: ['Phone on bills', 'Printed in the letterhead. Empty: the support phone number is used.'],
+  email: ['Email on bills', 'Printed in the letterhead. Empty: the support emails are used.'],
+  logo: ['Logo on bills', 'Logo at the top left of every bill. A square PNG or JPG works best. Empty: the CRDC seal.'],
+};
+const LABELS = { legal_name: 'Legal name', gstin: 'GSTIN', pan: 'PAN', udyam: 'Udyam / MSME number', state: 'State of registration', signatory: 'Signatory name', signatory_title: 'Signatory title', account_name: 'Account holder name', bank_name: 'Bank', account_no: 'Account number', ifsc: 'IFSC', branch: 'Branch', upi: 'UPI ID', terms: 'Notes / terms on bills',
   gst_quotes: 'Add GST to new commission & artwork quotations', gst_consultations: 'Consultation invoices include GST', gst_artworks: 'Artwork order invoices include GST' };
 const human = (k) => k.replace(/^data\./, '').replace(/_/g, ' ').replace(/\b\w/, (c) => c.toUpperCase());
 const isImg = (k, v) => /(image|portrait|logo|cover|poster)/.test(k) || (typeof v === 'string' && /\.(jpe?g|png|webp|svg|gif)$/i.test(v));
@@ -67,11 +85,43 @@ function schemaFrom(sample, prefix = '') {
     if (isImg(k, v)) return { key, label, type: 'image', full: true, hint };
     if (k === 'body' || (typeof v === 'string' && /<\/?(p|ul|ol|h\d)\b/.test(v))) return { key, label, type: 'richtext', hint };
     if (k === 'updated') return { key, label: 'Last updated', type: 'date' };
+    if (k === 'address' || k === 'terms') return { key, label, type: 'textarea', full: true, rows: 3, hint };
     if (k === 'bank_details') return { key, label: 'Bank / UPI details', type: 'textarea', full: true, rows: 6, hint };
     if (typeof v === 'string' && v.length > 90) return { key, label, type: 'textarea', full: true, rows: Math.min(8, Math.ceil(v.length / 110) + 1), hint };
     if (v && typeof v === 'object') return { section: label };
     return { key, label, hint, full: k === 'title' || k === 'tagline' };
   });
+}
+
+const sigHTML = (v) => `<fieldset class="gst-box mt-2"><legend>Signature on bills</legend>
+  <div class="flex"><img data-sig-prev src="${esc(v)}" alt="Saved signature" class="sig-prev" ${v ? '' : 'hidden'}><span class="small muted" data-sig-none ${v ? 'hidden' : ''}>No signature saved yet.</span></div>
+  <div class="flex mt-1"><label class="btn small ghost">Upload signature photo<input type="file" accept="image/png,image/jpeg,image/webp" data-sig-file hidden></label><button type="button" class="btn small ghost" data-sig-clear>Remove</button></div>
+  <p class="small muted">A photo or scan of your signature in dark ink on white paper. It is trimmed, the paper is made see-through, and it prints above the signatory name on new bills. Only staff can see this setting.</p></fieldset>`;
+
+/** Signature photo → small transparent PNG (data URL), trimmed to the ink. */
+async function signatureData(file) {
+  if (!/^image\//.test(file.type)) throw new Error('Choose a photo (PNG or JPG) of the signature');
+  const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error('Could not read that image')); i.src = URL.createObjectURL(file); });
+  const s = Math.min(1, 900 / img.width, 400 / img.height);
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src);
+  const d = g.getImageData(0, 0, c.width, c.height); const px = d.data;
+  let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+    const k = (y * c.width + x) * 4; const lum = 0.299 * px[k] + 0.587 * px[k + 1] + 0.114 * px[k + 2];
+    if (lum > 185) { px[k + 3] = 0; continue; } // paper → transparent
+    px[k] = px[k + 1] = Math.min(px[k], 40); px[k + 2] = Math.min(px[k + 2] + 30, 90); px[k + 3] = Math.round(255 * Math.min(1, (185 - lum) / 90)); // ink → dark blue
+    if (x < x0) x0 = x; if (y < y0) y0 = y; if (x > x1) x1 = x; if (y > y1) y1 = y;
+  }
+  if (x1 < 0) throw new Error('No signature found in that photo. Use dark ink on white paper.');
+  g.putImageData(d, 0, 0);
+  const pad = 6; const w = Math.min(c.width, x1 - x0 + 1 + pad * 2); const h = Math.min(c.height, y1 - y0 + 1 + pad * 2);
+  const t = document.createElement('canvas'); const ts = Math.min(1, 500 / w, 160 / h);
+  t.width = Math.round(w * ts); t.height = Math.round(h * ts);
+  t.getContext('2d').drawImage(c, Math.max(0, x0 - pad), Math.max(0, y0 - pad), w, h, 0, 0, t.width, t.height);
+  const url_ = t.toDataURL('image/png');
+  if (url_.length > 200000) throw new Error('That signature image is too detailed. Crop the photo to just the signature and try again.');
+  return url_;
 }
 
 async function editSetting(key) {
@@ -81,7 +131,9 @@ async function editSetting(key) {
   const current = await getSetting(key);
   const fields = isList ? [{ key: 'items', label: 'Menu items', type: 'repeater', item: 'menu item', fields: schemaFrom(Object.assign({}, ...SEED.SETTINGS[key], { children: [{ label: '', href: '', note: '' }] })) }] : schemaFrom(sample);
   const values = isList ? { items: current } : { ...sample, ...current };
-  $('[data-pane]').innerHTML = `<form data-setting>${formHTML(fields, values)}
+  let sig = key === 'tax' ? current?.signature || '' : null;
+  if (key === 'tax') fields.forEach((f) => { const t = TAX_FIELDS[f.key]; if (t) { f.label = t[0]; f.hint = t[1]; f.full = f.full || f.key === 'tagline'; } });
+  $('[data-pane]').innerHTML = `<form data-setting>${formHTML(fields, values)}${sig !== null ? sigHTML(sig) : ''}
     <div class="flex between mt-2 sticky-save"><span class="small muted">${key === 'nav' ? 'Items with sub-items show as menus. Links are page file names, e.g. research.html.' : 'Changes appear on the website immediately after saving.'}</span>
     <div class="flex"><button type="button" class="btn small ghost" data-reset>Restore starter text</button><button class="btn small" type="submit">Save</button></div></div></form>`;
   const form = $('[data-setting]');
@@ -90,6 +142,12 @@ async function editSetting(key) {
     try {
       const v = readForm($('[data-scope]', form), fields, {});
       if (key === 'tax') {
+        if (sig) v.signature = sig; else delete v.signature;
+        v.ifsc = (v.ifsc || '').toUpperCase().replace(/\s+/g, ''); v.udyam = (v.udyam || '').toUpperCase().replace(/\s+/g, ''); v.upi = (v.upi || '').trim(); v.account_no = (v.account_no || '').replace(/\s+/g, '');
+        if (v.ifsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(v.ifsc)) throw new Error('IFSC is not valid (11 characters, e.g. SBIN0001234)');
+        if (v.account_no && !/^\d{9,18}$/.test(v.account_no)) throw new Error('Account number should be 9 to 18 digits');
+        if (v.upi && !UPI_RE.test(v.upi)) throw new Error('UPI ID is not valid (e.g. name@oksbi)');
+        if (v.udyam && !/^UDYAM-[A-Z]{2}-\d{2}-\d{7}$/.test(v.udyam)) throw new Error('Udyam number is not valid (e.g. UDYAM-WB-00-0000000)');
         v.gstin = (v.gstin || '').toUpperCase().replace(/\s+/g, ''); v.pan = (v.pan || '').toUpperCase().replace(/\s+/g, '');
         if (v.gstin && !GSTIN_RE.test(v.gstin)) throw new Error('GSTIN is not valid (15 characters, e.g. 19ABCDE1234F1Z5)');
         if (v.pan && !PAN_RE.test(v.pan)) throw new Error('PAN is not valid (10 characters, e.g. ABCDE1234F)');
@@ -101,6 +159,14 @@ async function editSetting(key) {
       await saveSetting(key, value); toast('Saved. Reload the website to see the change.', 'success');
     } catch (err) { showError(err); }
   };
+  if (sig !== null) {
+    const show = () => { const im = $('[data-sig-prev]', form); im.src = sig; im.hidden = !sig; $('[data-sig-none]', form).hidden = !!sig; };
+    $('[data-sig-file]', form).onchange = async (e) => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      try { sig = await signatureData(f); show(); toast('Signature ready. Press Save to keep it.'); } catch (err) { showError(err); }
+    };
+    $('[data-sig-clear]', form).onclick = () => { sig = ''; show(); };
+  }
   $('[data-reset]', form).onclick = async () => {
     if (!(await confirmDialog('Restore the starter text?', 'This replaces the saved version of this section with the original starter content.', 'Restore'))) return;
     await saveSetting(key, SEED.SETTINGS[key] ?? EXTRA[key]); editSetting(key);

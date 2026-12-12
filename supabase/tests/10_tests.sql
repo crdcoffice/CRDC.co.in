@@ -382,4 +382,25 @@ do $$ begin
   if (select tax->>'mode' from public.invoices where number = 'TEST/GST/2') <> 'none' then raise exception 'GST applied while switched off'; end if;
 end $$;
 
-\echo '  ✓ slots, pricing, holds, double-booking, payments, refunds, RLS, spam limit, quotes, orders, courses, analytics, captcha, offline payments & tracking, GST & HSN'
+-- 16. Bill layout: rounding to the rupee, ship-to, letterhead snapshot -------
+update public.site_settings set value = value || '{"tagline":"Creative Research","address":"Studio road","udyam":"UDYAM-WB-00-0000001","upi":"crdc@oksbi","account_no":"123456789","signature":"data:image/png;base64,AAAA","logo":"","gst_quotes":true}' where key = 'tax';
+insert into public.requests (id, kind, user_id, name, email, subject) values
+  ('00000000-0000-0000-0000-00000000d202', 'commission', '00000000-0000-0000-0000-0000000000b2', 'Bob', 'bob@example.com', 'Print');
+insert into public.quotes (id, request_id, user_id, items, deposit_paise, status, gst_mode, place_of_supply, ship_address) values
+  ('00000000-0000-0000-0000-00000000e202', '00000000-0000-0000-0000-00000000d202', '00000000-0000-0000-0000-0000000000b2',
+   '[{"label":"Print","details":"A3 giclée","unit":"pcs","hsn":"4911","gst_rate":18,"amount_paise":123456}]', 0, 'draft', 'exclusive', 'West Bengal', '  Gallery, Kolkata  ');
+do $$ declare q public.quotes; begin
+  select * into q from public.quotes where id = '00000000-0000-0000-0000-00000000e202';
+  -- 1234.56 + 18% (222.22) = 1456.78 → 1457.00, round off +0.22
+  if q.tax_paise <> 22222 or q.total_paise <> 145700 or q.round_off_paise <> 22 then raise exception 'round off wrong: % / % / %', q.tax_paise, q.total_paise, q.round_off_paise; end if;
+  if q.ship_address <> 'Gallery, Kolkata' then raise exception 'ship address not kept: %', q.ship_address; end if;
+  if q.tax->>'udyam' <> 'UDYAM-WB-00-0000001' or q.tax->>'upi' <> 'crdc@oksbi' or q.tax->>'signature' is null or q.tax->>'tagline' <> 'Creative Research' then raise exception 'letterhead not in snapshot: %', q.tax; end if;
+  if q.tax ? 'logo' or q.tax ? 'gst_quotes' then raise exception 'empty or non-text settings in snapshot: %', q.tax; end if;
+  update public.quotes set items = '[{"label":"Print","amount_paise":100040}]', gst_mode = 'none' where id = q.id;
+  select * into q from public.quotes where id = q.id;
+  if q.total_paise <> 100000 or q.round_off_paise <> -40 then raise exception 'round down wrong: % / %', q.total_paise, q.round_off_paise; end if;
+  begin update public.quotes set items = jsonb_build_array(jsonb_build_object('label', 'x', 'amount_paise', 100, 'details', repeat('a', 4001))) where id = q.id; raise exception 'long details accepted';
+  exception when others then if sqlerrm not like 'Line details are too long%' then raise; end if; end;
+end $$;
+
+\echo '  ✓ slots, pricing, holds, double-booking, payments, refunds, RLS, spam limit, quotes, orders, courses, analytics, captcha, offline payments & tracking, GST & HSN, bill layout'

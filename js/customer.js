@@ -10,7 +10,7 @@ import { supabase, must, invoke, availableDates, availableSlots, uploadFiles, si
 import { isConfigured, CONFIG } from './config.js';
 import { requireUser, currentProfile, signOut } from './session.js';
 import { stepper, paymentSummary, paymentDetailsHTML, support, supportHTML, isMade, STAGE_LABEL, PART_LABEL } from './fulfil.js';
-import { billTableHTML, sellerHTML, stateLabel } from './hsn.js';
+import { billDocHTML, paintBillQR } from './hsn.js';
 
 const view = () => $('[data-view]');
 let db; let user; let profile; let tz;
@@ -294,42 +294,39 @@ async function requests() {
 async function quotation() {
   const q = must(await db.from('quotes').select('*').eq('id', qs('id')).maybeSingle());
   if (!q) { layout('', 'Quotation', empty('Quotation not found.')); return; }
+  const { getSetting } = await import('./database.js');
   const [r, receipts, site, sup, pd] = await Promise.all([
     db.from('requests').select('*').eq('id', q.request_id).maybeSingle().then(must),
     db.from('quote_payments').select('*').eq('quote_id', q.id).eq('status', 'confirmed').order('created_at').then(must),
-    import('./database.js').then((m) => m.getSetting('site')), support(),
-    import('./database.js').then((m) => m.getSetting('payment_details')),
+    getSetting('site'), support(), getSetting('payment_details'),
   ]);
   const sum = paymentSummary(q, receipts);
   const tax = q.tax || {}; const gstOn = q.gst_mode === 'exclusive';
-  const heading = (q.status === 'paid' ? 'Bill — paid in full' : sum.confirmed > 0 ? 'Bill & balance request' : q.status === 'sent' ? 'Quotation' : 'Quotation & advance request');
+  const heading = q.status === 'paid' ? (gstOn ? 'Tax invoice' : 'Bill — paid in full') : sum.confirmed > 0 ? 'Bill & balance request' : q.status === 'sent' ? 'Quotation' : 'Quotation & advance request';
   const pos = q.place_of_supply || tax.state || '';
   document.title = `${heading} ${q.number} — CRDC`;
   const showRequest = q.payment_requested_at && q.status !== 'paid' && sum.requested > 0;
-  view().innerHTML = `<section class="invoice-page"><div class="invoice">
-    <div class="flex between"><img src="${url('assets/logo/crdc-wordmark-midnight.svg')}" alt="CRDC" class="inv-logo"><div class="right"><p class="eyebrow mb-0">${esc(heading)}</p><h1>${esc(q.number)}</h1><p class="small">${esc(fmtDate(new Date()))}</p></div></div>
-    <div class="split top mt-2">
-      <div><p class="eyebrow">For</p><p>${esc(r?.name || '')}${q.buyer_address ? '<br>' + esc(q.buyer_address) : ''}<br>${esc(r?.email || '')}${r?.phone ? '<br>' + esc(r.phone) : ''}${q.buyer_gstin ? '<br>GSTIN ' + esc(q.buyer_gstin) : ''}${gstOn && pos ? '<br>Place of supply: ' + esc(stateLabel(pos)) : ''}</p>
-        <p class="small muted">${esc(KIND[r?.kind] || '')} ${esc(r?.code || '')}${r?.subject ? ' · ' + esc(r.subject) : ''}</p></div>
-      <div><p class="eyebrow">From</p><p>${sellerHTML(site, tax, sup)}</p></div>
-    </div>
-    ${q.title ? `<h2 class="h4 mt-2">${esc(q.title)}</h2>` : ''}${q.message ? `<p class="small">${esc(q.message)}</p>` : ''}
-    ${billTableHTML({ items: q.items || [], discount_paise: q.discount_paise, mode: q.gst_mode || 'none', supplyState: pos, homeState: tax.state || '', currency: q.currency, totalLabel: gstOn ? 'Total (including GST)' : 'Total', total: q.total_paise })}
-    <table class="data mt-1"><tbody>
-      ${q.deposit_paise ? `<tr><td>Advance to begin</td><td class="right">${money(q.deposit_paise, q.currency)}</td></tr>` : ''}
-      ${receipts.map((p) => `<tr><td>Received ${esc(fmtDate(p.created_at, { dateStyle: 'medium' }))} · ${esc(PART_LABEL[p.part] || p.part)}${p.reference ? ' · Ref ' + esc(p.reference) : ''}</td><td class="right">− ${money(p.amount_paise, q.currency)}</td></tr>`).join('')}
-      <tr><td><strong>Balance</strong></td><td class="right"><strong>${money(sum.balance, q.currency)}</strong></td></tr></tbody></table>
-    ${showRequest ? `<div class="pay-box mt-2"><p class="eyebrow mb-0">${esc(PART_LABEL[sum.part])} requested</p><p class="pay-amount">${money(sum.requested, q.currency)}</p>
-      ${q.payment_link ? `<p class="small">Payment link: <a href="${esc(q.payment_link)}">${esc(q.payment_link)}</a></p>` : ''}
-      ${q.bank_details ? `<pre class="bank">${esc(q.bank_details)}</pre>` : ''}${q.payment_note ? `<p class="small">${esc(q.payment_note)}</p>` : ''}
-      <p class="small mb-0">Please write <strong>${esc(q.number)}</strong> as the payment reference, then upload the receipt in your CRDC account (Commissions &amp; purchases).</p></div>` : ''}
-    ${q.valid_until && q.status === 'sent' ? `<p class="small muted mt-1">This quotation is valid until ${esc(fmtDate(q.valid_until))}.</p>` : ''}
-    ${pd.note ? `<p class="small muted mt-1">${esc(pd.note)}</p>` : ''}
-    ${supportHTML(sup)}
-    <p class="small muted mt-1">Commissions and artworks are paid directly to the studio, not through the website. This is a computer-generated document.</p>
+  const after = (q.deposit_paise || receipts.length) ? `<div class="tb-wrap"><table class="tb-totals tb-ledger"><tbody>
+      ${q.deposit_paise ? `<tr><td>Advance to begin</td><td class="r">${money(q.deposit_paise, q.currency)}</td></tr>` : ''}
+      ${receipts.map((p) => `<tr><td>Received ${esc(fmtDate(p.created_at, { dateStyle: 'medium' }))} · ${esc(PART_LABEL[p.part] || p.part)}${p.reference ? ' · Ref ' + esc(p.reference) : ''}</td><td class="r">− ${money(p.amount_paise, q.currency)}</td></tr>`).join('')}
+      <tr class="grand"><td>Balance</td><td class="r">${money(sum.balance, q.currency)}</td></tr></tbody></table></div>` : '';
+  const doc = billDocHTML({
+    seller: tax, site, sup, logo: url('assets/logo/crdc-seal-midnight.svg'), title: heading, number: q.number,
+    date: q.status === 'sent' ? q.sent_at || q.created_at : new Date(),
+    meta: [q.valid_until && q.status === 'sent' ? `Valid until ${fmtDate(q.valid_until)}` : '', r?.code ? `Ref. ${r.code}` : ''].filter(Boolean),
+    billTo: { name: r?.name, address: q.buyer_address, state: gstOn ? pos : '', gstin: q.buyer_gstin, phone: r?.phone, email: r?.email },
+    shipTo: q.ship_address ? { address: q.ship_address } : null,
+    placeOfSupply: gstOn ? pos : '', mode: q.gst_mode || 'none', homeState: tax.state || '',
+    items: q.items || [], discount_paise: q.discount_paise, total: q.total_paise, after,
+    pay: showRequest ? { amount: sum.requested, bankText: q.bank_details, link: q.payment_link, note: q.payment_note, ref: q.number } : null,
+    notes: [q.message, tax.terms, pd.note, showRequest ? `Please write ${q.number} as the payment reference, then upload the receipt in your CRDC account (Commissions & purchases).` : ''].filter(Boolean).join('\n\n'),
+  });
+  view().innerHTML = `<section class="invoice-page"><div class="invoice">${q.title ? `<p class="eyebrow no-print">${esc(q.title)}</p>` : ''}${doc}
+    <p class="small muted mt-1 no-print">Commissions and artworks are paid directly to the studio, not through the website.</p>
     <div class="flex mt-2 no-print"><button class="btn" onclick="print()">Download PDF</button><a class="btn ghost" href="${url('customer/requests.html')}">Back to account</a></div>
     <p class="small muted no-print">On a phone, choose “Save as PDF” as the printer.</p>
   </div></section>`;
+  paintBillQR(view());
 }
 
 /* ------------------------------------------------------------- profile -- */
@@ -395,23 +392,21 @@ async function invoice() {
   const tax = inv.tax || {}; const gstOn = tax.mode && tax.mode !== 'none' && tax.gstin;
   const title = gstOn ? 'Tax invoice' : 'Invoice';
   document.title = `${title} ${inv.number} — CRDC`;
-  const b = inv.billed_to || {}; const addr = b.address || b;
+  const bt = inv.billed_to || {}; const addr = bt.address || bt;
   const items = [...(inv.items || [])];
   const sum = items.reduce((n, i) => n + (i.amount_paise ?? i.price_paise ?? 0), 0);
-  if (sum < inv.total_paise) items.push({ label: 'Shipping, packing & insurance', amount_paise: inv.total_paise - sum });
-  view().innerHTML = `<section class="invoice-page"><div class="invoice">
-    <div class="flex between"><img src="${url('assets/logo/crdc-wordmark-midnight.svg')}" alt="CRDC" class="inv-logo"><div class="right"><p class="eyebrow mb-0">${title}</p><h1>${esc(inv.number)}</h1><p class="small">${esc(fmtDate(inv.issued_at))}</p></div></div>
-    <div class="split top mt-2"><div><p class="eyebrow">Billed to</p><p>${esc(b.name || '')}<br>${esc(b.email || '')}${b.phone ? '<br>' + esc(b.phone) : ''}${addr.line1 ? '<br>' + esc([addr.line1, addr.line2, addr.city, addr.state, addr.postcode, addr.country].filter(Boolean).join(', ')) : ''}${gstOn && tax.place_of_supply ? '<br>Place of supply: ' + esc(stateLabel(tax.place_of_supply)) : ''}</p></div>
-      <div><p class="eyebrow">From</p><p data-from>CRDC</p></div></div>
-    ${billTableHTML({ items, mode: gstOn ? tax.mode : 'none', supplyState: tax.place_of_supply || tax.state || '', homeState: tax.state || '', currency: inv.currency, totalLabel: 'Total paid', total: inv.total_paise })}
-    <p class="small muted mt-2">Paid online via Razorpay. This is a computer-generated receipt of payment.</p>
+  if (sum < inv.total_paise) items.push({ label: 'Shipping, packing & insurance', amount_paise: inv.total_paise - sum, hsn: items[0]?.hsn, gst_rate: items[0]?.gst_rate });
+  const { getSetting } = await import('./database.js');
+  const [site, sup] = await Promise.all([getSetting('site'), support()]);
+  const doc = billDocHTML({
+    seller: tax, site, sup, logo: url('assets/logo/crdc-seal-midnight.svg'), title, number: inv.number, date: inv.issued_at,
+    billTo: { name: bt.name, address: typeof addr === 'string' ? addr : [addr.line1, addr.line2, addr.city, addr.postcode, addr.country].filter(Boolean).join(', '), state: (typeof addr === 'object' && addr.state) || bt.state || (gstOn ? tax.place_of_supply : ''), phone: bt.phone, email: bt.email },
+    placeOfSupply: gstOn ? tax.place_of_supply || tax.state || '' : '', mode: gstOn ? tax.mode : 'none', homeState: tax.state || '',
+    items, total: inv.total_paise, paidNote: `Paid in full online via Razorpay on ${fmtDate(inv.issued_at)}.`,
+  });
+  view().innerHTML = `<section class="invoice-page"><div class="invoice">${doc}
     <div class="flex mt-2 no-print"><button class="btn" onclick="print()">Print / save as PDF</button><a class="btn ghost" href="${url('customer/dashboard.html')}">Back to account</a></div>
   </div></section>`;
-  const { getSetting } = await import('./database.js');
-  const site = await getSetting('site');
-  const sup = await support();
-  $('[data-from]').innerHTML = sellerHTML(site, tax, sup);
-  $('.invoice .no-print').insertAdjacentHTML('beforebegin', supportHTML(sup));
 }
 
 const PAGES = { 'customer-dashboard': dashboard, 'customer-bookings': bookings, 'customer-orders': orders, 'customer-requests': requests, 'customer-profile': profilePage, 'customer-invoice': invoice, 'customer-quotation': quotation };
