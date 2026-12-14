@@ -26,6 +26,18 @@ const MODULES = {
 
 document.documentElement.classList.remove('no-js');
 
+// Test copy at staging.crdc.co.in: keep it out of search results and label it clearly.
+if (location.hostname.startsWith('staging.')) {
+  const m = document.createElement('meta');
+  m.name = 'robots'; m.content = 'noindex, nofollow';
+  document.head.append(m);
+  const b = document.createElement('div');
+  b.textContent = 'Test site';
+  b.setAttribute('role', 'status');
+  b.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:9999;padding:4px 10px;border-radius:4px;background:#b3261e;color:#fff;font:600 12px/1.4 system-ui,sans-serif;pointer-events:none';
+  document.body.append(b);
+}
+
 (async () => {
   const page = document.body.dataset.page;
   try {
