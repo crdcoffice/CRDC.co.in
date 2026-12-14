@@ -27,7 +27,7 @@ const MODULES = {
 document.documentElement.classList.remove('no-js');
 
 // Test copy at staging.crdc.co.in: keep it out of search results and label it clearly.
-if (location.hostname.startsWith('staging.')) {
+if (location.hostname.startsWith('staging.') || location.pathname.startsWith('/staging/')) {
   const m = document.createElement('meta');
   m.name = 'robots'; m.content = 'noindex, nofollow';
   document.head.append(m);
