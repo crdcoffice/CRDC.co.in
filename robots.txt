@@ -1,10 +1,7 @@
 User-agent: *
-Content-Signal: search=yes, ai-input=yes, ai-train=no
-Allow: /
 Disallow: /admin/
 Disallow: /customer/
 Disallow: /checkout.html
 Disallow: /cart.html
-Disallow: /staging/
 
 Sitemap: https://crdc.co.in/sitemap.xml
